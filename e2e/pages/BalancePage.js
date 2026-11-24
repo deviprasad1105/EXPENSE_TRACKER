@@ -14,7 +14,14 @@ export class BalancePage extends BasePage {
     this.categorySelect = this.page.locator('div:has(> label:text-is("Category")) select')
     this.receivedFromInput = this.page.locator('div:has(> label:text-is("Received from")) input')
     this.noteInput = this.page.locator('div:has(> label:text-is("Note")) input')
+    this.receivedInSelect = this.page.locator('div:has(> label:text-is("Received in")) select')
     this.addFundsButton = this.page.getByRole('button', { name: 'Add funds', exact: true })
+
+    // Tables: a row by any text in it, and what is in a row (e.g. a row's Edit button)
+    this.historyTable = this.main.locator('.card', { has: this.page.getByRole('heading', { name: 'History', exact: true }) }).locator('table')
+    this.historyRow = (text) => this.historyTable.locator('tbody tr', { hasText: text }) // the row that contains `text`
+    this.historyRowCategoryOfSelect = (text) => this.historyRow(text).getByRole('combobox', { name: /^Category of/ })
+    this.historyRowDeleteButton = (text) => this.historyRow(text).getByRole('button', { name: 'Delete', exact: true })
     // </locators>
   }
 }

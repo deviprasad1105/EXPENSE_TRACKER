@@ -8,9 +8,9 @@ export class UpiTrackerPage extends BasePage {
     super(page)
     // <locators> written by tools/capture-locators.js: run `npm run capture` again after the page changes
     this.main = page.locator('main')
-    this.el7DaysButton = this.page.getByRole('button', { name: '7 days', exact: true })
-    this.el30DaysButton = this.page.getByRole('button', { name: '30 days', exact: true })
-    this.el90DaysButton = this.page.getByRole('button', { name: '90 days', exact: true })
+    this.n7DaysButton = this.page.getByRole('button', { name: '7 days', exact: true })
+    this.n30DaysButton = this.page.getByRole('button', { name: '30 days', exact: true })
+    this.n90DaysButton = this.page.getByRole('button', { name: '90 days', exact: true })
     this.settingsUpiTrackerLink = this.main.getByRole('link', { name: 'Settings → UPI tracker', exact: true }).nth(0) // 1 of 2 alike
     this.settingsUpiTrackerLink2 = this.main.getByRole('link', { name: 'Settings → UPI tracker', exact: true }).nth(1) // 2 of 2 alike
     this.openTheGuidePdfLink = this.page.getByRole('link', { name: 'Open the guide (PDF)', exact: true })
@@ -21,7 +21,8 @@ export class UpiTrackerPage extends BasePage {
     this.allButton = this.page.getByRole('button', { name: 'All', exact: true })
     this.noAliasButton = this.page.getByRole('button', { name: 'No alias', exact: true })
     this.notRecordedButton = this.page.getByRole('button', { name: 'Not recorded', exact: true })
-    // (1 element(s) had no locator that finds only them: see the capture's output)
+
+    // No locator found for: link "Open the iPhone setup guide"
     // </locators>
   }
 }

@@ -8,7 +8,7 @@ export class AccountingSettingsPage extends BasePage {
     super(page)
     // <locators> written by tools/capture-locators.js: run `npm run capture` again after the page changes
     this.main = page.locator('main')
-    this.businessLockButton = this.page.getByRole('button', { name: 'Business & lock', exact: true })
+    this.businessAndLockButton = this.page.getByRole('button', { name: 'Business & lock', exact: true })
     this.postingRulesButton = this.page.getByRole('button', { name: 'Posting rules', exact: true })
     this.stockButton = this.page.getByRole('button', { name: 'Stock', exact: true })
     this.reSyncButton = this.page.getByRole('button', { name: 'Re-sync', exact: true })
@@ -19,6 +19,21 @@ export class AccountingSettingsPage extends BasePage {
     this.lockUpToInput = this.page.locator('div:has(> label:text-is("Lock up to")) input')
     this.openCalendarButton = this.page.getByRole('button', { name: 'Open calendar', exact: true })
     this.lockButton = this.page.getByRole('button', { name: 'Lock', exact: true })
+
+    // The Posting rules tab: after `getByRole('button', { name: 'Posting rules', exact: true })`
+    this.postingRules = {
+      ledgerForFoodSelect: this.page.getByRole('combobox', { name: 'Ledger for Food', exact: true }),
+      ledgerForGroceriesSelect: this.page.getByRole('combobox', { name: 'Ledger for Groceries', exact: true }),
+      ledgerForTransportSelect: this.page.getByRole('combobox', { name: 'Ledger for Transport', exact: true }),
+      ledgerForRefundsSelect: this.page.getByRole('combobox', { name: 'Ledger for Refunds', exact: true }),
+      ledgerForSalarySelect: this.page.getByRole('combobox', { name: 'Ledger for Salary', exact: true }),
+    }
+
+    // The Stock tab: after `getByRole('button', { name: 'Stock', exact: true })`
+    this.stock = {
+      spinbuttonInput: this.page.locator('tbody td:nth-child(2) input[type=number]'),
+      notEnteredInput: this.page.getByRole('spinbutton', { name: 'Not entered', exact: true }),
+    }
     // </locators>
   }
 }

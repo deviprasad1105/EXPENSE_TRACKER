@@ -16,7 +16,7 @@ export class ImportPurgePage extends BasePage {
     this.toInput = this.page.locator('#purge-to')
     this.openCalendarButton2 = this.main.getByRole('button', { name: 'Open calendar', exact: true }).nth(1) // 2 of 2 alike
     this.accountSelect = this.page.locator('#purge-account')
-    this.purgeReImportLink = this.page.getByRole('link', { name: 'Purge & re-import', exact: true })
+    this.purgeAndReImportLink = this.page.getByRole('link', { name: 'Purge & re-import', exact: true })
     // </locators>
   }
 }

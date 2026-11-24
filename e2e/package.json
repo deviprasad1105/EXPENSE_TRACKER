@@ -5,7 +5,8 @@
   "description": "End-to-end tests for the Expense Tracker web app: Playwright, page objects with locators in JSON, test data in Excel",
   "scripts": {
     "capture": "node tools/capture-locators.js",
-    "test": "playwright test"
+    "test": "playwright test",
+    "seed": "node tools/seed-test-data.js"
   },
   "devDependencies": {
     "@playwright/test": "1.64.1"
