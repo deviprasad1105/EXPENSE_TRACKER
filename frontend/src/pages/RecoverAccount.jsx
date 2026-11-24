@@ -87,7 +87,7 @@ export default function RecoverAccount() {
         </div>
         <div className="field">
           <label>What do you want to do?</label>
-          <div className="segmented" role="radiogroup">
+          <div className="segmented" role="radiogroup" aria-label="What do you want to do?">
             {Object.entries(ACTIONS).map(([key, a]) => (
               <button key={key} type="button" role="radio" aria-checked={action === key} className={action === key ? 'on' : ''} onClick={() => choose(key)}>
                 <a.icon size={14} /> {key === 'RESTORE' ? 'Restore' : 'Delete permanently'}

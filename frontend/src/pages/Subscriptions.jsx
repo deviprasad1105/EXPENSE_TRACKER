@@ -81,7 +81,7 @@ export default function Subscriptions() {
         {actions}
       </PageHeader>
       <ReadOnlyNotice />
-      <div className="segmented page-tabs" role="tablist">
+      <div className="segmented page-tabs" role="tablist" aria-label="Bills or subscriptions">
         {TABS.map(([key, label, about]) => (
           <button
             key={key}
