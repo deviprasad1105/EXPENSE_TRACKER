@@ -1,0 +1,45 @@
+{
+  "_about": "Made-up records for the test account, so pages show their tables, row buttons and panels. Dates are days before today (negative: after). Loaded by `npm run seed`.",
+  "accounts": [
+    { "name": "Test Bank", "kind": "SAVINGS", "is_primary": true, "opening_balance": "50000.00" },
+    {
+      "name": "Test Card", "kind": "CREDIT_CARD", "last4": "1234",
+      "card": { "credit_limit": "100000", "statement_day": 18, "due_day": 5, "remind_days": 3, "remind_on": true },
+      "bill": { "dueInDays": 10, "total_due": "2500.00", "min_due": "250.00", "statementDaysAgo": 5 }
+    },
+    { "name": "Test Investments", "kind": "INVESTMENT" }
+  ],
+  "expenses": [
+    { "daysAgo": 1, "item_name": "Test groceries", "category": "Groceries", "amount": "450.00", "account": "Test Bank" },
+    { "daysAgo": 2, "item_name": "Test lunch", "category": "Food", "amount": "220.00", "account": "Test Card" },
+    { "daysAgo": 3, "item_name": "Test taxi", "category": "Transport", "amount": "180.00", "account": "Test Bank" }
+  ],
+  "funds": [
+    { "daysAgo": 2, "source": "Test Employer", "category": "Salary", "amount": "30000.00", "account": "Test Bank" },
+    { "daysAgo": 1, "source": "Test refund", "category": "Refunds", "amount": "199.00", "account": "Test Card" }
+  ],
+  "transfers": [
+    { "daysAgo": 1, "from": "Test Bank", "to": "Test Investments", "amount": "1000.00", "note": "Test SIP" }
+  ],
+  "holdings": [
+    { "kind": "MUTUAL_FUND", "name": "Test Index Fund", "platform": "Test Broker", "units": "100", "invested": "10000.00", "current_value": "11000.00", "valuedDaysAgo": 3 }
+  ],
+  "dailyItems": [
+    { "name": "Test tea", "category": "Food", "default_amount": "20.00" }
+  ],
+  "budgets": [
+    { "scope": "OVERALL", "monthly_limit": "40000.00" }
+  ],
+  "subscriptions": [
+    { "name": "Test streaming", "amount": "199.00", "category": "Entertainment", "startDaysAgo": 20 }
+  ],
+  "bills": [
+    { "name": "Test electricity", "kind": "ELECTRICITY", "amount": "900.00", "dueInDays": 7 }
+  ],
+  "aliases": [
+    { "match_key": "test employer", "alias": "Test Employer", "income_category": "Salary" }
+  ],
+  "splitGroups": [
+    { "name": "Test trip", "members": ["Test friend"] }
+  ]
+}

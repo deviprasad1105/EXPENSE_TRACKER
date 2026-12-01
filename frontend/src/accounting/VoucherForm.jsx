@@ -130,7 +130,7 @@ export default function VoucherForm({ books, params, onClose, onSaved }) {
     <Modal title="New voucher" subtitle={TYPE_HINT[type]} onClose={onClose} wide>
       <form onSubmit={save} className="stack" style={{ gap: 16 }}>
         <Msg msg={msg} />
-        <div className="segmented" role="tablist">
+        <div className="segmented" role="tablist" aria-label="Voucher type">
           {Object.entries(TYPE_LABEL).map(([k, label]) => (
             <button type="button" key={k} className={type === k ? 'on' : ''} onClick={() => setType(k)}>
               {label}

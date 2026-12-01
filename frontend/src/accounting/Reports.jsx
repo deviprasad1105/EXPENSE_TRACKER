@@ -77,7 +77,7 @@ export default function AccountingReports() {
   return (
     <div>
       <PageHeader title="Accounting reports" subtitle={s ? `${s.business_name || ''}${s.gstin ? ` · GSTIN ${s.gstin}` : ''}` : ''} />
-      <div className="segmented report-tabs" role="tablist" style={{ marginBottom: 16 }}>
+      <div className="segmented report-tabs" role="tablist" aria-label="Report" style={{ marginBottom: 16 }}>
         {REPORTS.map(([k, label]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setSearch({ r: k })} role="tab" aria-selected={tab === k}>
             {label}

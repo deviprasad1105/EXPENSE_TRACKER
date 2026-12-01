@@ -80,7 +80,7 @@ export default function Settings() {
             <p>Turned off automatically when you tick “Don’t show again” in the tour.</p>
           </div>
           <label className="switch">
-            <input type="checkbox" checked={user.show_tour} onChange={(e) => save({ show_tour: e.target.checked })} />
+            <input type="checkbox" aria-label="Show the tour when I sign in" checked={user.show_tour} onChange={(e) => save({ show_tour: e.target.checked })} />
             <span />
           </label>
         </div>
@@ -400,7 +400,7 @@ function Accounts({ user, save }) {
           </p>
         </div>
         <label className="switch">
-          <input type="checkbox" checked={user.ask_account} onChange={(e) => save({ ask_account: e.target.checked })} />
+          <input type="checkbox" aria-label="Ask which account for each expense" checked={user.ask_account} onChange={(e) => save({ ask_account: e.target.checked })} />
           <span />
         </label>
       </div>
@@ -1153,7 +1153,7 @@ function UpiSettings({ user, updateUser }) {
               <p>When off, forwarded messages are listed on the tracker but nothing is recorded.</p>
             </div>
             <label className="switch">
-              <input type="checkbox" checked={data.enabled} disabled={!data.upi_ids.some((u) => u.is_active)} onChange={(e) => toggle(e.target.checked)} />
+              <input type="checkbox" aria-label="Track my UPI payments" checked={data.enabled} disabled={!data.upi_ids.some((u) => u.is_active)} onChange={(e) => toggle(e.target.checked)} />
               <span />
             </label>
           </div>
