@@ -99,3 +99,11 @@ def test_sign_in_log_and_devices(client, db, make_user):
     assert client.get("/api/admin/logins", headers=headers(user)).status_code == 403
     assert client.delete(f"/api/admin/users/{user.id}", headers=headers(admin)).status_code == 200
     assert not db.query(LoginEvent).filter_by(user_id=user.id).count()
+
+
+def test_iphone_app_sign_in_counts_as_the_app(client, make_user):
+    admin, user = make_user("boss", admin=True), make_user("asha")
+    iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148"
+    assert _login(client, "asha", **{"User-Agent": iphone, "X-Client": "ios-app/1.10"}).status_code == 200
+    (event,) = client.get("/api/admin/logins", params={"user_id": user.id}, headers=headers(admin)).json()
+    assert (event["platform"], event["app_version"]) == ("APP", "1.10")

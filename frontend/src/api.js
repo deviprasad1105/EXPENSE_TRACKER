@@ -1,9 +1,13 @@
 import axios from 'axios'
 import { Capacitor } from '@capacitor/core'
 
-// True inside the Android app. The app has no server of its own, so it calls the live site's API
-// (VITE_SITE_URL, set in .env.android); in a browser the API sits on the same domain under /api.
+// True inside the Android or iPhone app. The app has no server of its own, so it calls the live site's API
+// (VITE_SITE_URL, set in .env.android / .env.ios); in a browser the API sits on the same domain under /api.
 export const isApp = Capacitor.isNativePlatform()
+// 'android', 'ios' or 'web'. Auto-tracking and the APK updates exist only in the Android app (an iPhone doesn't let
+// apps read SMS or other apps' notifications, and the iPhone app is installed by hand)
+export const PLATFORM = Capacitor.getPlatform()
+export const isAndroidApp = PLATFORM === 'android'
 export const SITE_ORIGIN = isApp ? import.meta.env.VITE_SITE_URL : window.location.origin
 
 // This build's version (frontend/app-version.json)
@@ -15,8 +19,8 @@ const api = axios.create({ baseURL: `${isApp ? SITE_ORIGIN : ''}/api` })
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('token')
   if (token) config.headers.Authorization = `Bearer ${token}`
-  // Tells the server a sign-in came from the Android app, and which version
-  if (isApp) config.headers['X-Client'] = `android-app/${APP_VERSION.versionName}`
+  // Tells the server a sign-in came from the app (android-app/1.10, ios-app/1.10), and which version
+  if (isApp) config.headers['X-Client'] = `${PLATFORM}-app/${APP_VERSION.versionName}`
   return config
 })
 

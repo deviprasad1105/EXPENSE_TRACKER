@@ -143,8 +143,8 @@ def record_login(db: Session, user: User, request: Request | None, *, ok: bool, 
     """Add a row to the sign-in log (the caller commits). Never shown to the user, only to admins."""
     headers = request.headers if request is not None else {}
     ua = headers.get("user-agent")
-    client = headers.get("x-client") or ""  # "android-app/1.6" from the app (frontend/src/api.js)
-    is_app = client.startswith("android-app")
+    client = headers.get("x-client") or ""  # "android-app/1.6" or "ios-app/1.6" from the app (frontend/src/api.js)
+    is_app = client.startswith(("android-app/", "ios-app/"))
     now = now_local()
     db.add(LoginEvent(
         user_id=user.id, created_at=now, result=LOGIN_OK if ok else LOGIN_FAILED, detail=detail and detail[:60],

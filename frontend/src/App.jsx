@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
-import { isApp } from './api'
+import { isAndroidApp } from './api'
 import { canUseSplits, hasFeature, useAuth } from './auth'
 import Layout from './components/Layout'
 import PasscodeGate from './components/Passcode'
@@ -77,7 +77,7 @@ function NoFeatures() {
 }
 
 // The "new version" prompt is only for the Android app; the website never loads it
-const AppUpdateGate = isApp ? lazy(() => import('./components/AppUpdateGate')) : null
+const AppUpdateGate = isAndroidApp ? lazy(() => import('./components/AppUpdateGate')) : null
 
 export default function App() {
   return (

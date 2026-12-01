@@ -1,7 +1,7 @@
 // The Android app is published in the repository's mobile-app/ folder by the "Publish Android app" workflow.
 // The APK downloads only when the person taps a download button: neither the website nor the app downloads or
 // installs an APK by itself (a site that pushes app files is what Google Safe Browsing flags as dangerous).
-import { APP_VERSION, isApp } from './api'
+import { APP_VERSION, isAndroidApp } from './api'
 
 const REPO = 'https://github.com/deviprasad1105/EXPENSE_TRACKER'
 // The APK itself: tapping a link to it downloads the file straight away
@@ -14,7 +14,7 @@ const VERSION_URL = 'https://raw.githubusercontent.com/deviprasad1105/EXPENSE_TR
  * `required` is true when this version is older than `minVersionCode`: it must be updated before it can be used.
  */
 export async function checkAppUpdate() {
-  if (!isApp) return null
+  if (!isAndroidApp) return null
   try {
     const res = await fetch(`${VERSION_URL}?t=${Date.now()}`, { cache: 'no-store' })
     if (!res.ok) return null
