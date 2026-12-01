@@ -511,3 +511,47 @@ def test_a_scan_or_paste_on_the_page_rings_no_bell(client, db, asha):
     _settings(client, asha, mode="AUTO")
     _send(client, asha, UPI)
     assert _bell(db, asha) == []
+
+
+# ---------- more banks and Pay Later (made-up names, digits and references) ----------
+@pytest.mark.parametrize("sender, text, expect", [
+    ("JD-INDBNK", "A/c *1111 debited by Rs.139.00 towards mandate for APPLE MEDIA  on 05/11/2026.RRN:100000000001.Avl bal is Rs.450.20 -INDIAN BANK",
+     dict(direction=DEBIT, amount=Decimal("139.00"), party="APPLE MEDIA", last4="1111", bank="Indian Bank", txn_date=date(2026, 11, 5))),
+    ("BP-FLPKRT", "Dear Customer,\nThanks for choosing Flipkart Pay Later xxxxxxxxxx2222!\nYour order on FLIPKART for 5342.00 on 30-10-2026 "
+                  "and 02:57:10 was successful.\nPlease ensure payment is completed by 05-11-2026: https://example.com/x",
+     dict(direction=DEBIT, amount=Decimal("5342.00"), party="FLIPKART", last4="2222", channel=CH_CARD, is_credit_card=True,
+          bank="Flipkart Pay Later")),
+    ("AX-PAYLTR", "Thank you for availing Pay Later credit of Rs759.0. For more info click https://example.com/y To report misuse call 1800000000 -axio",
+     dict(direction=DEBIT, amount=Decimal("759.0"), party=None, channel=CH_CARD, is_credit_card=True, bank="Axio Pay Later")),
+    ("AX-AXISBK", "INR 11029.96 debited\nA/c no. XX3333\n01-11-26, 14:13:10\nUPI/P2M/100000000002/Amazon Pay Later\nNot you? SMS BLOCKUPI Cust ID to 910000000000\nAxis Bank",
+     dict(direction=DEBIT, amount=Decimal("11029.96"), channel=CH_CARD_BILL, card_name="Amazon Pay Later", last4="3333")),
+])
+def test_reads_more_transactions(sender, text, expect):
+    got = parse_bank_message(text, sender, date(2026, 11, 5))
+    for key, value in expect.items():
+        assert getattr(got, key) == value, (key, getattr(got, key))
+
+
+def test_reads_a_card_statement_written_dr():
+    got = parse_bank_message("Your statement for Axis Bank Credit Card no. XX4444 is generated.\nDue on: 12-12-26\nTotal amt: INR  Dr. 16919.09\n"
+                             "Min amt due: INR  Dr. 1036.00\nPay at example.com", "AX-AXISBK", date(2026, 12, 1))
+    assert (got.kind, got.amount, got.min_due, got.due_date, got.last4) == (KIND_BILL, Decimal("16919.09"), Decimal("1036.00"), date(2026, 12, 12), "4444")
+
+
+def test_a_pay_later_bill_to_be_debited_is_a_bill():
+    got = parse_bank_message("Your Pay Later bill of Rs 11030 will be debited on 5th of this month from registered bank a/c.\nView Bill https://example.com/z",
+                             "AX-PAYLTR", date(2026, 12, 1))
+    assert (got.kind, got.amount, got.due_date) == (KIND_BILL, Decimal("11030"), date(2026, 12, 5))
+
+
+@pytest.mark.parametrize("text", [
+    "Zepto Order ABC123 of Rs 303.00 is confirmed as COD. Any money deducted due to payment failure will be refunded in 7 days.",
+    "Payment of Rs. 315.00 for zepto order ABC124 failed. If any amount was deducted, it will be refunded in 5-7 days.",
+    "Apple Services has requested money from you on PhonePe.Rs.200 will be debited from your account on approving the request - https://example.com",
+    "Refund of Rs.201.00 for JioMart shipment JM000 will be credited to   in 3 to 5 working days. Track it: https://example.com",
+    "Blue Dart Express Ltd has requested payment of INR 539.00. You can pay through this link: https://example.com - Razorpay",
+    "Thank you for purchasing Premium Standard for 99.00 INR. The receipt for your transaction is available at: https://example.com",
+])
+def test_skips_orders_requests_and_money_not_moved_yet(text):
+    with pytest.raises(NotATransaction):
+        parse_bank_message(text, "JM-SHOPPE", date(2026, 12, 1))

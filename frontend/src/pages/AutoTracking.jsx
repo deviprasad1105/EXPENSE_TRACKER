@@ -8,6 +8,7 @@ import SmsOutlined from '@mui/icons-material/SmsOutlined'
 import api, { errorMessage, money, niceDate, todayISO } from '../api'
 import { openSettingsLeft, phoneStatus, scanInbox, setPhoneSources, turnOnEverything, unlinkPhone, AutoTrack } from '../autotrack'
 import { Alert, Msg, PageHeader, StatTile } from '../components/ui'
+import { announceResumed } from '../components/QuickAdd'
 
 const STATUS = {
   CREATED: ['ok', 'Recorded'],
@@ -108,6 +109,19 @@ export default function AutoTracking() {
     [messages, filter],
   )
   const recordedMonth = messages.filter((m) => m.status === 'CREATED' && m.txn_date?.slice(0, 7) === todayISO().slice(0, 7))
+
+  // Android app: tracking turns itself on when the app opens (AutoTrackPrompt), so this page is only for adding
+  // older bank messages already on the phone, and checking the ones that need it
+  if (AutoTrack) {
+    return (
+      <div>
+        <PageHeader title="Auto-tracking" subtitle="New bank messages are added automatically. Here you can add older ones already on this phone." />
+        <Msg msg={msg} />
+        <PastCard phone={phone} settings={settings} run={run} busy={busy} setMsg={setMsg} />
+        <ReviewList items={pending} accounts={accounts} categories={categories} run={run} busy={busy} setMsg={setMsg} />
+      </div>
+    )
+  }
 
   return (
     <div>
@@ -418,6 +432,63 @@ function PhoneCard({ phone, settings, form, run, busy, setMsg }) {
         </div>
       )}
       {settings?.device_linked && !phone.linked && <p className="hint">Another phone is linked (…{settings.device_hint}). Turning it on here stops that one.</p>}
+    </div>
+  )
+}
+
+/** Android app: read the bank SMS already on the phone between two dates and add what isn't recorded yet. */
+function PastCard({ phone, settings, run, busy, setMsg }) {
+  const firstOfMonth = `${todayISO().slice(0, 7)}-01`
+  const [range, setRange] = useState({ from: firstOfMonth, to: todayISO() })
+  const [progress, setProgress] = useState('')
+  if (!phone || !settings) return <div className="card muted">Checking this phone…</div>
+  const allowed = phone.linked && phone.sms
+
+  const allow = () =>
+    run('setup', async () => {
+      const status = await turnOnEverything()
+      if (!status.sms) setMsg({ type: 'warn', text: 'Android didn’t allow reading SMS. Allow it in the app’s settings (Permissions → SMS), then come back.' })
+    })
+
+  const read = () =>
+    run('scan', async () => {
+      // Older than "only transactions from" would be skipped: start tracking from the earlier date instead
+      if (!settings.since || range.from < settings.since) {
+        await api.put('/autotrack/settings', { enabled: true, mode: settings.mode, since: range.from })
+      }
+      setProgress('Reading your SMS…')
+      const r = await scanInbox(range.from, range.to, (done, total) => setProgress(`Adding ${done} of ${total}…`))
+      setProgress('')
+      announceResumed()
+      setMsg({
+        type: 'ok',
+        text: `Looked at ${r.scanned} SMS, ${r.found} from banks: ${summary(r.counts)}.${r.limited ? ' Only the first 5,000 were taken: read a shorter period for the rest.' : ''}`,
+      })
+    })
+
+  return (
+    <div className="card">
+      <h3>Add past records</h3>
+      {allowed ? (
+        <>
+          <p className="muted">Choose the dates. Bank messages on this phone from those days are added; nothing already recorded is added twice.</p>
+          <div className="row-between" style={{ justifyContent: 'flex-start', flexWrap: 'wrap', gap: 8 }}>
+            <input type="date" aria-label="From" value={range.from} max={range.to} onChange={(e) => setRange({ ...range, from: e.target.value })} />
+            <span className="muted">to</span>
+            <input type="date" aria-label="To" value={range.to} min={range.from} max={todayISO()} onChange={(e) => setRange({ ...range, to: e.target.value })} />
+            <button className="btn" disabled={!!busy || !range.from || !range.to} onClick={read}>
+              {busy === 'scan' ? progress || 'Reading…' : 'Read messages'}
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="muted">Allow Expense Tracker to read your bank SMS first. Only messages from banks and payment apps about money are read.</p>
+          <button className="btn" disabled={!!busy} onClick={allow}>
+            {busy === 'setup' ? 'Turning on…' : 'Allow'}
+          </button>
+        </>
+      )}
     </div>
   )
 }

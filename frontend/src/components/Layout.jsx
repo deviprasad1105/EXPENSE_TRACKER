@@ -37,6 +37,7 @@ import WarningAmberRounded from '@mui/icons-material/WarningAmberRounded'
 import api, { todayISO } from '../api'
 import { AutoTrack, resumeOnOpen } from '../autotrack'
 import SplitPrompt from './SplitPrompt'
+import AutoTrackPrompt from './AutoTrackPrompt'
 import { canUseSplits, hasFeature, useAuth } from '../auth'
 import Avatar from './Avatar'
 import Tour from './Tour'
@@ -267,6 +268,8 @@ export default function Layout() {
           : []),
         ...(hasFeature(user, 'upi')
           ? [
+              // In the Android app it turns itself on when the app opens (AutoTrackPrompt); the page there only adds
+              // past records and lists what needs checking
               ['/auto-tracking', 'Auto-tracking', SmsOutlined, 'nav-autotrack'],
               ['/upi', 'UPI Tracker', PhonelinkRingOutlined, 'nav-upi'],
             ]
@@ -466,6 +469,7 @@ export default function Layout() {
         </div>
       </main>
       <SplitPrompt />
+      <AutoTrackPrompt user={user} paused={tourOpen} />
       {canAdd && (
         <button className="fab" data-tour="quick-add" onClick={() => setQuickAdd(true)} aria-label="Quick add an expense or money received" title="Quick add">
           <AddRounded style={{ fontSize: 30 }} />
