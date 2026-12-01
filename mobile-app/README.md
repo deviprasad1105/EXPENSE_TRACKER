@@ -12,6 +12,13 @@ The app works with the same accounts and data as the website: sign in with your 
 4. If **Play Protect** shows a warning, tap **More details → Install anyway**. The app isn't from the Play Store,
    so Android asks this once.
 5. Open **Expense Tracker** from your home screen and sign in.
+6. The app asks **"Track your spending automatically?"**: tap **Allow**, then allow SMS and notifications when
+   Android asks. From then on each bank or card SMS is added for you, with a notification. Only messages from banks
+   and payment apps about money are read; personal messages and one-time passwords never are. Tapped *Not now*? It
+   asks again in a week.
+
+To add **older** bank messages already on the phone, open **Auto-tracking → Add past records**, choose the dates and
+tap **Read messages**. Nothing already recorded is added twice.
 
 ## Update
 
@@ -32,7 +39,7 @@ in the app.
 
 - You need an internet connection, because the app reads and saves your data on the live site.
 - Reports and exports open the share sheet: save them to Files or Drive, or open them in Excel or a PDF viewer.
-- iPhone: there is no iPhone app yet. Open the website in Safari and use **Share → Add to Home Screen**.
+- iPhone: see "iPhone app" in the README in the repository root (installed with Sideloadly; no SMS tracking on iPhone).
 
 For developers: after merging web changes, run `npm run publish:apk` in `frontend/`. It raises the version, builds a
 signed APK and puts it here with `version.json`; then commit this folder and `frontend/app-version.json`. It needs the
