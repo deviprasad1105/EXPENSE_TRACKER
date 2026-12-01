@@ -31,6 +31,7 @@ from ..timeutil import now_local, today_local
 from . import split_payees
 from .accounts import resolve_account
 from .aliases import label_new
+from .report_style import rupees
 from .bank_sms import (
     CH_ATM, CH_CARD, CH_CARD_BILL, CH_UPI, CREDIT, DEBIT, KIND_BILL, NotATransaction, ParsedBank, Unreadable, guess_category,
     parse_bank_message,
@@ -440,6 +441,40 @@ def fill_waiting(db: Session, user_id: int, account: Account, skip_id: int | Non
             other.reason = _missing(other)
         filled += 1
     return filled
+
+
+# ---------- telling the user ----------
+NOTIFY_KIND = "AUTOTRACK"
+
+
+def _one_line(msg: BankMessage) -> str:
+    """"₹250.00 spent · SWIGGY" """
+    what = "moved" if msg.suggestion == SUG_TRANSFER else "received" if msg.direction == CREDIT else "spent"
+    return f"{rupees(msg.amount)} {what}" + (f" · {msg.name}" if msg.name else "")
+
+
+def announce(db: Session, user: User, messages: list[BankMessage]) -> None:
+    """One bell notification for what the phone just sent: what was recorded, and what waits to be checked (those
+    don't count until added). Bills have their own notification."""
+    recorded = [m for m in messages if m.status == MSG_CREATED and m.amount is not None]
+    waiting = [m for m in messages if m.status in (MSG_PENDING, MSG_FAILED) and m.amount is not None]
+    if not recorded and not waiting:
+        return
+    if len(recorded) + len(waiting) == 1:
+        m = (recorded or waiting)[0]
+        if recorded:
+            text = f"Auto-tracked: {_one_line(m)}, recorded" + (f" under {m.category}" if m.category and m.suggestion != SUG_TRANSFER else "") + "."
+        else:
+            text = f"Auto-tracked: {_one_line(m)}. Waiting for you to check it; it isn't counted until you add it."
+    else:
+        parts = []
+        if recorded:
+            shown = ", ".join(_one_line(m) for m in recorded[:3]) + (f" and {len(recorded) - 3} more" if len(recorded) > 3 else "")
+            parts.append(f"recorded {len(recorded)} ({shown})")
+        if waiting:
+            parts.append(f"{len(waiting)} {'is' if len(waiting) == 1 else 'are'} waiting for you to check")
+        text = "Auto-tracked: " + "; ".join(parts) + "."
+    db.add(Notification(user_id=user.id, kind=NOTIFY_KIND, message=text[:500]))
 
 
 # ---------- many at once ----------

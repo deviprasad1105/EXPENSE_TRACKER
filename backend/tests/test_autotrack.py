@@ -471,3 +471,43 @@ def test_entering_card_digits_in_settings_fills_waiting_messages(client, asha):
     client.put(f"/api/accounts/{axis['id']}", json={**axis, "card_last4": "7788"}, headers=headers(asha))
     waiting = next(m for m in client.get("/api/autotrack/messages", headers=headers(asha)).json() if m["id"] == msg["id"])
     assert waiting["account_id"] == asha.ids["Axis Bank"] and not waiting["reason"]
+
+
+def _bell(db, user):
+    return [n.message for n in db.scalars(select(Notification).where(Notification.user_id == user.id,
+                                                                     Notification.kind == "AUTOTRACK"))]
+
+
+def _device_send(client, user, *bodies):
+    token = client.post("/api/autotrack/device-token", headers=headers(user)).json()["token"]
+    r = client.post("/api/autotrack/device/messages", headers={"X-Device-Token": token},
+                    json={"messages": [{"sender": "AX-AXISBK", "body": b, "source": "SMS"} for b in bodies]})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_what_the_phone_tracks_shows_in_the_bell(client, db, asha):
+    _settings(client, asha, mode="AUTO")
+    _device_send(client, asha, UPI)
+    assert _bell(db, asha) == ["Auto-tracked: ₹250.00 spent · SWIGGY LIMITED, recorded under Food."]
+
+
+def test_many_at_once_is_one_bell_notification(client, db, asha):
+    _settings(client, asha, mode="AUTO")
+    unknown = f"INR 80.00 debited from A/c no. XX9999 on {DMY} UPI/P2M/631234560000/TEA STALL."
+    _device_send(client, asha, UPI, UPI.replace("250.00", "99.00").replace("631234567890", "631234567891"), unknown)
+    (text,) = _bell(db, asha)
+    assert text.startswith("Auto-tracked: recorded 2 (") and text.endswith("; 1 is waiting for you to check.")
+
+
+def test_review_mode_says_it_is_waiting(client, db, asha):
+    _settings(client, asha)
+    _device_send(client, asha, UPI)
+    assert _bell(db, asha) == ["Auto-tracked: ₹250.00 spent · SWIGGY LIMITED. Waiting for you to check it; it isn't "
+                               "counted until you add it."]
+
+
+def test_a_scan_or_paste_on_the_page_rings_no_bell(client, db, asha):
+    _settings(client, asha, mode="AUTO")
+    _send(client, asha, UPI)
+    assert _bell(db, asha) == []

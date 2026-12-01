@@ -240,9 +240,12 @@ export default function Layout() {
     }
     check()
     const id = setInterval(check, 5 * 60 * 1000)
+    // Back to the front: auto-tracking may have added notifications meanwhile
+    window.addEventListener('app-resumed', check)
     return () => {
       cancelled = true
       clearInterval(id)
+      window.removeEventListener('app-resumed', check)
     }
   }, [location.pathname, user.role, expense, splitPlan, user.in_split_group])
 
