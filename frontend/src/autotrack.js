@@ -1,11 +1,11 @@
 import { registerPlugin } from '@capacitor/core'
-import api, { isApp, SITE_ORIGIN } from './api'
+import api, { isAndroidApp, SITE_ORIGIN } from './api'
 
 /**
  * The phone side of auto-tracking (android/app/src/main/java/com/expensetracker/app/autotrack): reading bank SMS and
  * bank-app notifications, and sending them to the server in the background. Only exists inside the Android app.
  */
-export const AutoTrack = isApp ? registerPlugin('AutoTrack') : null
+export const AutoTrack = isAndroidApp ? registerPlugin('AutoTrack') : null
 
 export async function phoneStatus() {
   return AutoTrack ? AutoTrack.status() : null

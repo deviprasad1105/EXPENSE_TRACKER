@@ -5,7 +5,7 @@ import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded'
 import EventNoteOutlined from '@mui/icons-material/EventNoteOutlined'
 import MarkChatReadOutlined from '@mui/icons-material/MarkChatReadOutlined'
 import SmsOutlined from '@mui/icons-material/SmsOutlined'
-import api, { errorMessage, isApp, money, niceDate, todayISO } from '../api'
+import api, { errorMessage, money, niceDate, todayISO } from '../api'
 import { openSettingsLeft, phoneStatus, scanInbox, setPhoneSources, turnOnEverything, unlinkPhone, AutoTrack } from '../autotrack'
 import { Alert, Msg, PageHeader, StatTile } from '../components/ui'
 
@@ -123,7 +123,7 @@ export default function AutoTracking() {
 
       <div className="grid-2">
         {form && <SettingsCard form={form} setForm={setForm} save={saveSettings} busy={busy === 'settings'} />}
-        {isApp ? (
+        {AutoTrack ? (
           <PhoneCard phone={phone} settings={settings} form={form} run={run} busy={busy} setMsg={setMsg} />
         ) : (
           <div className="card">

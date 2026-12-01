@@ -131,6 +131,31 @@ in Excel or a PDF viewer). Icons and splash screens come from `frontend/assets/`
 
 Most changes are web changes: deploy them to Vercel as usual, then run `npm run publish:apk` so the app gets them too.
 
+## iPhone app (for testing)
+
+The same app as the website, wrapped for iPhone with Capacitor (`npm run build:ios`, settings in `frontend/.env.ios`).
+**Auto-tracking from bank SMS is Android only:** iOS doesn't let any app read SMS or other apps' notifications. On an
+iPhone, add expenses yourself, import statements, or use the UPI tracker's iPhone Shortcuts setup
+(Settings → UPI tracker).
+
+**Build it (no Mac needed):** GitHub → **Actions → Build iPhone app → Run workflow**. About 10 minutes later the run's
+page has an **ExpenseTracker-iPhone-<version>** download under *Artifacts*: a zip with the unsigned
+`ExpenseTracker.ipa`. The workflow (`.github/workflows/build-ios.yml`) generates the iOS project on one of GitHub's
+Macs each time, so there is no `frontend/ios/` folder in the repository.
+
+**Install it free with Sideloadly** (signs the app with your own Apple ID; no developer account needed):
+1. On Windows, install iTunes and iCloud **from apple.com** (not the Microsoft Store versions), then
+   [Sideloadly](https://sideloadly.io).
+2. Connect the iPhone by cable and tap *Trust* on the phone.
+3. In Sideloadly, choose `ExpenseTracker.ipa`, enter your Apple ID and press **Start**. A spare Apple ID works too.
+4. On the iPhone: Settings → General → VPN & Device Management → your Apple ID → **Trust**. On iOS 16 and later also
+   turn on Settings → Privacy & Security → **Developer Mode** (the phone restarts).
+
+An app signed with a free Apple ID **opens for 7 days**. Install it again with Sideloadly (same steps) to renew it;
+your data is on the server, so nothing is lost and you stay signed in. A free Apple ID can have 3 such apps at a time.
+For longer use, or to share with other iPhone users through TestFlight, an Apple Developer account ($99 a year) is
+needed.
+
 ## Features
 
 - **Daily items** (*My Daily Items*): the things you buy every day (cigarette, chocolate, food…).

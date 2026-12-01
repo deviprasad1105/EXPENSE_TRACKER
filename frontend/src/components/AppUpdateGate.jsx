@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Download, X } from 'lucide-react'
-import { isApp } from '../api'
+import { isAndroidApp } from '../api'
 import { APP_DOWNLOAD_URL, checkAppUpdate } from '../appUpdate'
 import Logo from './Logo'
 
@@ -17,7 +17,7 @@ export default function AppUpdateGate() {
   const [hidden, setHidden] = useState(() => !!sessionStorage.getItem(LATER_KEY))
 
   useEffect(() => {
-    if (!isApp) return undefined
+    if (!isAndroidApp) return undefined
     const check = () => checkAppUpdate().then(setUpdate)
     check()
     // Check again when the app comes back to the front (e.g. after installing the new version)
