@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import AccountBalanceOutlined from '@mui/icons-material/AccountBalanceOutlined'
+import PhonelinkRingOutlined from '@mui/icons-material/PhonelinkRingOutlined'
 import AddRounded from '@mui/icons-material/AddRounded'
 import ArrowForwardRounded from '@mui/icons-material/ArrowForwardRounded'
 import CalendarMonthOutlined from '@mui/icons-material/CalendarMonthOutlined'
@@ -28,7 +29,7 @@ import { canUseSplits, hasFeature, useAuth } from '../auth'
 import { accountLabel } from '../components/Accounts'
 import { DonutChart, MonthsChart, Sparkline, SpendingChart, STATUS, useCategorySlices } from '../components/Charts'
 import { Alert, PageIcon, usePageBanner } from '../components/ui'
-import { useRecordsChanged } from '../components/QuickAdd'
+import { useAppResumed, useRecordsChanged } from '../components/QuickAdd'
 import HistoryToggleOffRounded from '@mui/icons-material/HistoryToggleOffRounded'
 
 const LEVEL = {
@@ -153,6 +154,7 @@ export default function Dashboard() {
   }, [params, month, thisMonth])
   useEffect(load, [load])
   useRecordsChanged(load)
+  useAppResumed(load)
 
   // How far the records go: a note when the latest one is a few days old (e.g. imported up to a past date)
   const [coverage, setCoverage] = useState(null)
@@ -261,6 +263,23 @@ export default function Dashboard() {
             </span>
           </div>
           <Link to="/import" className="btn secondary small">Import newer records</Link>
+        </div>
+      )}
+
+      {own && balance?.autotrack_waiting > 0 && (
+        <div className="coverage-note">
+          <PhonelinkRingOutlined style={{ fontSize: 30 }} />
+          <div className="grow">
+            <b>
+              {balance.autotrack_waiting} payment{balance.autotrack_waiting === 1 ? '' : 's'} from your bank messages{' '}
+              {balance.autotrack_waiting === 1 ? 'is' : 'are'} waiting for you
+            </b>{' '}
+            <span className="muted">
+              They aren’t counted here until you add them. To record them without asking, choose “Record automatically” on the
+              Auto-tracking page.
+            </span>
+          </div>
+          <Link to="/auto-tracking" className="btn secondary small">Review</Link>
         </div>
       )}
 

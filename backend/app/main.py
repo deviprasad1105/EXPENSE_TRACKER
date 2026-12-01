@@ -147,7 +147,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition"],
+    expose_headers=["Content-Disposition", "X-New-Token"],
 )
 
 for r in (auth, recover, admin, org, profile, mfa, passcode, notifications, splits, cron):

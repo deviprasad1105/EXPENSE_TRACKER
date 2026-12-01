@@ -27,6 +27,20 @@ const shiftDay = (iso, days) => {
 /** Records a change other pages show (they reload when they hear it). */
 export const announceChange = () => window.dispatchEvent(new Event('records-changed'))
 
+/**
+ * The app came back to the front (or finished sending bank messages waiting on the phone): records may have been
+ * added meanwhile, e.g. by auto-tracking in the background or from another device.
+ */
+export const announceResumed = () => window.dispatchEvent(new Event('app-resumed'))
+
+/** Reload a page's lists and totals when the app comes back to the front. Not for pages holding unsaved input. */
+export function useAppResumed(load) {
+  useEffect(() => {
+    window.addEventListener('app-resumed', load)
+    return () => window.removeEventListener('app-resumed', load)
+  }, [load])
+}
+
 /** Reload a page's data when a record is added from anywhere (Quick add). */
 export function useRecordsChanged(load) {
   useEffect(() => {

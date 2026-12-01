@@ -429,3 +429,45 @@ def test_balance_check_is_quiet_when_everything_adds_up(client, asha):
     _settings(client, asha)
     _send(client, asha, _with_balance(1, 100, 9900, 0), _with_balance(2, 200, 9700, 30))
     assert client.get("/api/autotrack/gaps", headers=headers(asha)).json() == []
+
+
+# A bank account's RuPay debit card has its own number, so its alerts carry the card's digits, not the account's
+RUPAY = f"Your RuPay Debit Card XX7788 has been used for Rs.120.00 at ZEPTO on {DAY:%d-%m-%y}. Avl Bal Rs 5000. -Axis Bank"
+
+
+def test_debit_card_digits_find_the_bank_account(client, db, asha):
+    acc = client.get("/api/accounts", headers=headers(asha)).json()
+    axis = next(a for a in acc if a["id"] == asha.ids["Axis Bank"])
+    r = client.put(f"/api/accounts/{axis['id']}", json={**axis, "card_last4": "7788"}, headers=headers(asha))
+    assert r.status_code == 200 and r.json()["card_last4"] == "7788" and r.json()["last4"] == "1234"
+    _settings(client, asha, mode="AUTO")
+    msg = _send(client, asha, RUPAY)["results"][0]
+    assert msg["status"] == "CREATED", msg
+    assert db.get(Expense, msg["expense_id"]).account_id == asha.ids["Axis Bank"]
+    # Saved by an older app that doesn't send the card's digits: they stay
+    old = {k: v for k, v in axis.items() if k != "card_last4"}
+    assert client.put(f"/api/accounts/{axis['id']}", json=old, headers=headers(asha)).json()["card_last4"] == "7788"
+
+
+def test_choosing_the_account_once_learns_the_debit_card(client, db, asha):
+    _settings(client, asha)
+    first, second = _send(client, asha, RUPAY, RUPAY.replace("120.00", "60.00").replace("ZEPTO", "BLINKIT"))["results"]
+    assert first["account_id"] is None and "Which account" in first["reason"]
+    r = client.post(f"/api/autotrack/messages/{first['id']}/accept", json={"account_id": asha.ids["Axis Bank"]},
+                    headers=headers(asha))
+    assert r.status_code == 200, r.text
+    axis = next(a for a in client.get("/api/accounts", headers=headers(asha)).json() if a["id"] == asha.ids["Axis Bank"])
+    # The account keeps its own digits; the card's are learned alongside
+    assert (axis["last4"], axis["card_last4"]) == ("1234", "7788")
+    waiting = next(m for m in client.get("/api/autotrack/messages", headers=headers(asha)).json() if m["id"] == second["id"])
+    assert waiting["account_id"] == asha.ids["Axis Bank"] and not waiting["reason"]
+
+
+def test_entering_card_digits_in_settings_fills_waiting_messages(client, asha):
+    _settings(client, asha)
+    msg = _send(client, asha, RUPAY)["results"][0]
+    assert msg["account_id"] is None
+    axis = next(a for a in client.get("/api/accounts", headers=headers(asha)).json() if a["id"] == asha.ids["Axis Bank"])
+    client.put(f"/api/accounts/{axis['id']}", json={**axis, "card_last4": "7788"}, headers=headers(asha))
+    waiting = next(m for m in client.get("/api/autotrack/messages", headers=headers(asha)).json() if m["id"] == msg["id"])
+    assert waiting["account_id"] == asha.ids["Axis Bank"] and not waiting["reason"]

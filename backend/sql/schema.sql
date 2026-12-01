@@ -85,6 +85,7 @@ CREATE TABLE accounts (
 	bank VARCHAR(60), 
 	kind VARCHAR(15) NOT NULL, 
 	last4 VARCHAR(4), 
+	card_last4 VARCHAR(4), 
 	opening_balance NUMERIC(12, 2) NOT NULL, 
 	is_primary BOOLEAN NOT NULL, 
 	is_active BOOLEAN NOT NULL, 

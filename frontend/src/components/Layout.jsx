@@ -41,7 +41,7 @@ import { canUseSplits, hasFeature, useAuth } from '../auth'
 import Avatar from './Avatar'
 import Tour from './Tour'
 import Logo from './Logo'
-import QuickAdd from './QuickAdd'
+import QuickAdd, { announceResumed } from './QuickAdd'
 import InvestPromptHost from './InvestPrompt'
 import AddRounded from '@mui/icons-material/AddRounded'
 import MoreHorizRounded from '@mui/icons-material/MoreHorizRounded'
@@ -110,10 +110,24 @@ export default function Layout() {
     if (!AutoTrack) return undefined
     const go = () => AutoTrack.takeRoute().then(({ route }) => route && navigate(route)).catch(() => {})
     go()
-    resumeOnOpen().catch(() => {})
+    // Once the waiting messages are sent, pages showing totals reload so the new entries count
+    resumeOnOpen().catch(() => {}).finally(announceResumed)
     window.addEventListener('autotrackRoute', go)
     return () => window.removeEventListener('autotrackRoute', go)
   }, [navigate])
+
+  // Back to the front (app or browser tab): entries may have been added meanwhile, by auto-tracking in the
+  // background or on another device, so send anything waiting and refresh the totals
+  useEffect(() => {
+    let last = Date.now()
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < 5000) return
+      last = Date.now()
+      ;(AutoTrack ? resumeOnOpen().catch(() => {}) : Promise.resolve()).finally(announceResumed)
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [])
 
   // Welcome tour: once per login session until the user ticks "Don't show again"
   useEffect(() => {

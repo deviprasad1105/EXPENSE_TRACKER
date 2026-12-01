@@ -1157,6 +1157,8 @@ class AccountIn(BaseModel):
     bank: str | None = Field(default=None, max_length=60)
     kind: str = Field(default="SAVINGS", pattern="^(SAVINGS|CURRENT|SALARY|CREDIT_CARD|WALLET|CASH|INVESTMENT|RECEIVABLE)$")
     last4: str | None = Field(default=None, pattern=r"^\d{4}$")
+    # The debit card's last 4 digits (a bank account's card has its own number)
+    card_last4: str | None = Field(default=None, pattern=r"^\d{4}$")
     opening_balance: Decimal = Field(default=Decimal(0), max_digits=12, decimal_places=2)
     is_primary: bool = False
     is_active: bool = True

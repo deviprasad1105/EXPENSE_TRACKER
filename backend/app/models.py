@@ -177,6 +177,8 @@ class Account(Base):
     kind: Mapped[str] = mapped_column(String(15), nullable=False, default="SAVINGS")
     # Last 4 digits only, never the full number
     last4: Mapped[str | None] = mapped_column(String(4))
+    # A bank account's debit card (RuPay, Visa…) has its own number: its last 4, so card alerts find the account
+    card_last4: Mapped[str | None] = mapped_column(String(4))
     opening_balance: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=0)
     # Expenses without an account chosen are paid from the primary one (at most one per user)
     is_primary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
