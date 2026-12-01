@@ -870,7 +870,7 @@ CREATE TABLE holdings (
 	name VARCHAR(120) NOT NULL, 
 	platform VARCHAR(60), 
 	symbol VARCHAR(30), 
-	units NUMERIC(18, 6), 
+	units NUMERIC(20, 8), 
 	invested NUMERIC(14, 2), 
 	current_value NUMERIC(14, 2), 
 	valued_on DATE, 

@@ -231,7 +231,7 @@ class Holding(Base):
     # Where it is held: Groww, Nuvama, CoinDCX, a fund house...
     platform: Mapped[str | None] = mapped_column(String(60))
     symbol: Mapped[str | None] = mapped_column(String(30))
-    units: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    units: Mapped[Decimal | None] = mapped_column(Numeric(20, 8))  # 8 decimals: one satoshi is 0.00000001 BTC
     invested: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     current_value: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     # The date the current value is from

@@ -686,7 +686,7 @@ class HoldingIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     platform: str | None = Field(default=None, max_length=60)
     symbol: str | None = Field(default=None, max_length=30)
-    units: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=6)
+    units: Decimal | None = Field(default=None, gt=0, max_digits=20, decimal_places=8)
     invested: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     current_value: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     valued_on: date | None = None
@@ -737,7 +737,7 @@ class InvestActionIn(BaseModel):
 
     action: Literal["ADD", "NEW", "SKIP"]
     holding_id: int | None = None
-    units: Decimal | None = Field(default=None, gt=0, max_digits=18, decimal_places=6)
+    units: Decimal | None = Field(default=None, gt=0, max_digits=20, decimal_places=8)
     holding: HoldingIn | None = None
 
 
