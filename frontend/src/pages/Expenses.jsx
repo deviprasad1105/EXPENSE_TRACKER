@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowDownLeft, ArrowUpRight, Check, Pencil, Search, Trash2, X } from 'lucide-react'
 import api, { errorMessage, money, niceDate, todayISO } from '../api'
-import { useRecordsChanged } from '../components/QuickAdd'
+import { useAppResumed, useRecordsChanged } from '../components/QuickAdd'
 import { useAuth } from '../auth'
 import { accountLabel } from '../components/Accounts'
 import ReadOnlyNotice from '../components/ReadOnlyNotice'
@@ -100,7 +100,9 @@ export default function Expenses() {
   useEffect(() => {
     load().catch((e) => setMsg({ type: 'error', text: errorMessage(e) }))
   }, [load])
-  useRecordsChanged(useCallback(() => load().catch(() => {}), [load]))
+  const reload = useCallback(() => load().catch(() => {}), [load])
+  useRecordsChanged(reload)
+  useAppResumed(reload)
 
   // One list, newest first: sent (debit) and received (credit)
   const rows = useMemo(() => {

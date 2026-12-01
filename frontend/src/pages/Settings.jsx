@@ -30,7 +30,9 @@ import DateInput from '../components/DateInput'
 import MfaSettings from '../components/MfaSettings'
 import { PasscodeSettings } from '../components/Passcode'
 
-const EMPTY_ACCOUNT = { name: '', bank: '', kind: 'SAVINGS', last4: '', opening_balance: '', is_primary: false, is_active: true }
+// Bank accounts that come with a debit card, whose number differs from the account's
+const HAS_DEBIT_CARD = new Set(['SAVINGS', 'CURRENT', 'SALARY'])
+const EMPTY_ACCOUNT = { name: '', bank: '', kind: 'SAVINGS', last4: '', card_last4: '', opening_balance: '', is_primary: false, is_active: true }
 const EMPTY_BUDGET = { scope: 'OVERALL', target: '', monthly_limit: '', alert_percent: 90, is_active: true }
 const SCOPES = { OVERALL: 'All spending', CATEGORY: 'Category', ITEM: 'Item' }
 const LEVEL = { OK: ['ok', 'On track'], WARN: ['warn', 'Near limit'], OVER: ['bad', 'Over budget'] }
@@ -233,6 +235,7 @@ function Accounts({ user, save }) {
       ...form,
       bank: form.bank || null,
       last4: form.last4 || null,
+      card_last4: HAS_DEBIT_CARD.has(form.kind) ? form.card_last4 || null : null,
       opening_balance: Number(form.opening_balance || 0),
     }
     const done = await run(
@@ -318,7 +321,7 @@ function Accounts({ user, save }) {
                           </button>
                         )
                       )}
-                      <button className="btn ghost small" title="Edit" aria-label={`Edit ${a.name}`} onClick={() => setForm({ ...a, bank: a.bank || '', last4: a.last4 || '', opening_balance: a.opening_balance })}>
+                      <button className="btn ghost small" title="Edit" aria-label={`Edit ${a.name}`} onClick={() => setForm({ ...a, bank: a.bank || '', last4: a.last4 || '', card_last4: a.card_last4 || '', opening_balance: a.opening_balance })}>
                         <EditOutlined style={{ fontSize: 18 }} />
                       </button>
                       <button className="btn ghost small" title="Delete" aria-label={`Delete ${a.name}`} style={{ color: 'var(--danger)' }} onClick={() => remove(a)}>
@@ -358,6 +361,13 @@ function Accounts({ user, save }) {
             <label>Last 4 digits</label>
             <input value={form.last4} onChange={setF('last4')} pattern="\d{4}" maxLength={4} inputMode="numeric" placeholder="Optional" />
           </div>
+          {HAS_DEBIT_CARD.has(form.kind) && (
+            <div>
+              <label>Debit card last 4 digits</label>
+              <input value={form.card_last4} onChange={setF('card_last4')} pattern="\d{4}" maxLength={4} inputMode="numeric" placeholder="Optional"
+                title="Your debit card (RuPay, Visa…) has its own number. With its last 4 digits, card payments are found on this account." />
+            </div>
+          )}
           <div>
             <label>Balance when added</label>
             <input type="number" step="0.01" value={form.opening_balance} onChange={setF('opening_balance')} placeholder="0" />

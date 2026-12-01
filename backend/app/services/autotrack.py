@@ -31,6 +31,7 @@ from ..timeutil import now_local, today_local
 from . import split_payees
 from .accounts import resolve_account
 from .aliases import label_new
+from .report_style import rupees
 from .bank_sms import (
     CH_ATM, CH_CARD, CH_CARD_BILL, CH_UPI, CREDIT, DEBIT, KIND_BILL, NotATransaction, ParsedBank, Unreadable, guess_category,
     parse_bank_message,
@@ -84,8 +85,9 @@ def match_account(accounts: list[Account], last4: str | None, bank: str | None, 
                   name: str | None = None) -> Account | None:
     """The one account the message is about, or None when it isn't clear.
 
-    By the last digits first (the user enters them in Settings → Bank accounts), then by the card's or bank's name.
-    `card` True / False keeps only credit cards / only other accounts when that narrows it down."""
+    By the last digits first (the account's, or its debit card's: the user enters them in Settings → Bank accounts),
+    then by the card's or bank's name. `card` True / False keeps only credit cards / only other accounts when that
+    narrows it down."""
     active = [a for a in accounts if a.is_active]
 
     def narrow(found: list[Account]) -> Account | None:
@@ -95,12 +97,12 @@ def match_account(accounts: list[Account], last4: str | None, bank: str | None, 
         return found[0] if len(found) == 1 else None
 
     if last4:
-        found = [a for a in active if a.last4 and (a.last4.endswith(last4) or last4.endswith(a.last4))]
+        found = [a for a in active if _digits_match(a, last4)]
         hit = narrow(found)
         if hit:
             return hit
     # By name: an account whose own last digits are on file and differ is another account at the same bank
-    named = [a for a in active if not (last4 and a.last4)]
+    named = [a for a in active if not (last4 and (a.last4 or a.card_last4))]
     for hint in (name, bank):
         words = _words(hint)
         if not words:
@@ -214,7 +216,8 @@ def _missing(msg: BankMessage) -> str | None:
         if msg.account_id == msg.to_account_id:
             return "The transfer's two accounts are the same"
     elif not msg.account_id:
-        return "Which account? Add its last 4 digits in Settings → Bank accounts so it's found next time"
+        return ("Which account? Add its last 4 digits (or its debit card's) in Settings → Bank accounts so it's found "
+                "next time")
     return None
 
 
@@ -390,25 +393,46 @@ _WHICH_ACCOUNT = "Which account?"
 
 def learn_account(db: Session, user: User, msg: BankMessage) -> int:
     """The user chose the account for a message that carried its last digits: remember the digits on that account
-    (when it has none and no other account uses them), and fill in the other waiting messages with the same digits.
+    (when no other account uses them), and fill in the other waiting messages with the same digits. An account that
+    already has other digits keeps them, and these become its debit card's (a RuPay card has its own number).
     Returns how many other messages were filled in."""
     if not (msg.last4 and msg.account_id):
         return 0
     account = db.get(Account, msg.account_id)
     if not account or account.user_id != user.id:
         return 0
-    if not account.last4:
+    if not _digits_match(account, msg.last4):
+        digits = msg.last4[-4:]
         clash = db.scalar(select(Account.id).where(Account.user_id == user.id, Account.id != account.id,
-                                                   Account.last4 == msg.last4))
+                                                   or_(Account.last4 == digits, Account.card_last4 == digits)))
         if clash:
             return 0
-        account.last4 = msg.last4[-4:]
-    elif not (account.last4.endswith(msg.last4) or msg.last4.endswith(account.last4)):
+        if not account.last4:
+            account.last4 = digits
+        elif not account.card_last4 and account.kind != CARD_KIND:
+            account.card_last4 = digits
+        else:
+            return 0
+    return fill_waiting(db, user.id, account, skip_id=msg.id)
+
+
+def _digits_match(account: Account, last4: str | None) -> bool:
+    """The message's last digits are the account's or its debit card's."""
+    return bool(last4) and any(mine and (mine.endswith(last4) or last4.endswith(mine))
+                               for mine in (account.last4, account.card_last4))
+
+
+def fill_waiting(db: Session, user_id: int, account: Account, skip_id: int | None = None) -> int:
+    """Waiting messages that didn't know their account and carry this account's (or its card's) digits get it.
+    Returns how many were filled in."""
+    if not account.is_active or not (account.last4 or account.card_last4):
         return 0
     filled = 0
     for other in db.scalars(select(BankMessage).where(
-            BankMessage.user_id == user.id, BankMessage.status == MSG_PENDING, BankMessage.last4 == msg.last4,
-            BankMessage.account_id.is_(None), BankMessage.id != msg.id)):
+            BankMessage.user_id == user_id, BankMessage.status == MSG_PENDING, BankMessage.last4.is_not(None),
+            BankMessage.account_id.is_(None), BankMessage.id != (skip_id or 0))):
+        if not _digits_match(account, other.last4):
+            continue
         if other.suggestion == SUG_TRANSFER and other.channel == CH_CARD_BILL and other.direction == CREDIT:
             other.to_account_id = account.id
         else:
@@ -417,6 +441,40 @@ def learn_account(db: Session, user: User, msg: BankMessage) -> int:
             other.reason = _missing(other)
         filled += 1
     return filled
+
+
+# ---------- telling the user ----------
+NOTIFY_KIND = "AUTOTRACK"
+
+
+def _one_line(msg: BankMessage) -> str:
+    """"₹250.00 spent · SWIGGY" """
+    what = "moved" if msg.suggestion == SUG_TRANSFER else "received" if msg.direction == CREDIT else "spent"
+    return f"{rupees(msg.amount)} {what}" + (f" · {msg.name}" if msg.name else "")
+
+
+def announce(db: Session, user: User, messages: list[BankMessage]) -> None:
+    """One bell notification for what the phone just sent: what was recorded, and what waits to be checked (those
+    don't count until added). Bills have their own notification."""
+    recorded = [m for m in messages if m.status == MSG_CREATED and m.amount is not None]
+    waiting = [m for m in messages if m.status in (MSG_PENDING, MSG_FAILED) and m.amount is not None]
+    if not recorded and not waiting:
+        return
+    if len(recorded) + len(waiting) == 1:
+        m = (recorded or waiting)[0]
+        if recorded:
+            text = f"Auto-tracked: {_one_line(m)}, recorded" + (f" under {m.category}" if m.category and m.suggestion != SUG_TRANSFER else "") + "."
+        else:
+            text = f"Auto-tracked: {_one_line(m)}. Waiting for you to check it; it isn't counted until you add it."
+    else:
+        parts = []
+        if recorded:
+            shown = ", ".join(_one_line(m) for m in recorded[:3]) + (f" and {len(recorded) - 3} more" if len(recorded) > 3 else "")
+            parts.append(f"recorded {len(recorded)} ({shown})")
+        if waiting:
+            parts.append(f"{len(waiting)} {'is' if len(waiting) == 1 else 'are'} waiting for you to check")
+        text = "Auto-tracked: " + "; ".join(parts) + "."
+    db.add(Notification(user_id=user.id, kind=NOTIFY_KIND, message=text[:500]))
 
 
 # ---------- many at once ----------

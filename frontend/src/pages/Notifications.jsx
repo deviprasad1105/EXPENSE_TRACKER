@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AtSign, BellOff, BellRing, Gauge, CalendarX2, CheckCheck, Info, Repeat, Share2, ShieldAlert, SplitSquareHorizontal, UserCheck, UserX, Users } from 'lucide-react'
+import { AtSign, BellOff, BellRing, Gauge, CalendarX2, CheckCheck, Info, Repeat, Share2, ShieldAlert, Smartphone, SplitSquareHorizontal, UserCheck, UserX, Users } from 'lucide-react'
 import api from '../api'
 import { PageHeader } from '../components/ui'
+import { useAppResumed } from '../components/QuickAdd'
 
 const KIND = {
   MISSED_ENTRY: { icon: CalendarX2, action: ['/daily', 'Add expenses'] },
@@ -20,6 +21,8 @@ const KIND = {
   BUDGET_ALERT: { icon: Gauge, action: ['/', 'See dashboard'] },
   BILL_DUE: { icon: CalendarX2, action: ['/cards', 'See cards'] },
   CARD_DUE: { icon: CalendarX2, action: ['/cards', 'Pay'] },
+  // What auto-tracking read from bank messages: recorded, or waiting to be checked
+  AUTOTRACK: { icon: Smartphone, action: ['/auto-tracking', 'Open'] },
   INFO: { icon: Info },
 }
 
@@ -37,6 +40,7 @@ export default function Notifications() {
   useEffect(() => {
     load()
   }, [load])
+  useAppResumed(load)
 
   const read = async (n) => {
     if (n.is_read) return

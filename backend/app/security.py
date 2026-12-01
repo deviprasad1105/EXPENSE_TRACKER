@@ -24,14 +24,15 @@ def create_access_token(user_id: int, token_version: int = 0) -> str:
     return jwt.encode(payload, settings.jwt_secret, algorithm=ALGORITHM)
 
 
-def decode_access_token(token: str) -> tuple[int, int] | None:
-    """(user id, token version) of a valid token. A token whose version no longer matches the user's is revoked."""
+def decode_access_token(token: str) -> tuple[int, int, int] | None:
+    """(user id, token version, issued at as a Unix time) of a valid token. A token whose version no longer matches
+    the user's is revoked."""
     try:
         payload = jwt.decode(token, settings.jwt_secret, algorithms=[ALGORITHM])
         # A sign-in ticket (two-step code, new password after a temporary one) is never a session
         if payload.get("typ"):
             return None
-        return int(payload["sub"]), int(payload.get("ver", 0))
+        return int(payload["sub"]), int(payload.get("ver", 0)), int(payload.get("iat", 0))
     except (jwt.PyJWTError, KeyError, ValueError):
         return None
 

@@ -6,6 +6,7 @@ from ..database import get_db
 from ..deps import get_current_user, resolve_target
 from ..models import Account, AccountTransfer, CardBill, Expense, Fund, User
 from ..schemas import AccountIn, AccountOut, TransferIn, TransferOut
+from ..services import autotrack
 from ..services.accounts import balances
 from ..timeutil import today_local
 
@@ -76,12 +77,16 @@ def add_account(data: AccountIn, user_id: int | None = None, viewer: User = Depe
 def update_account(account_id: int, data: AccountIn, viewer: User = Depends(get_current_user), db: Session = Depends(get_db)):
     account = _load(db, viewer, account_id)
     _check_name(db, account.user_id, data.name, account.id)
-    for key, value in data.model_dump(exclude={"is_primary"}).items():
+    # An older app that doesn't know the card's digits leaves them as they are
+    keep = {"is_primary"} | ({"card_last4"} if "card_last4" not in data.model_fields_set else set())
+    for key, value in data.model_dump(exclude=keep).items():
         setattr(account, key, value)
     if data.is_primary and data.is_active:
         _make_primary(db, account)
     elif not data.is_active:
         account.is_primary = False
+    # Bank messages waiting for this account's (or its debit card's) digits now know where they belong
+    autotrack.fill_waiting(db, account.user_id, account)
     db.commit()
     return _out(db, account)
 

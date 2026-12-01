@@ -21,7 +21,12 @@ api.interceptors.request.use((config) => {
 })
 
 api.interceptors.response.use(
-  (r) => r,
+  (r) => {
+    // Sliding session: the server renews a token in use, so someone using the app is never signed out
+    const renewed = r.headers?.['x-new-token']
+    if (renewed && localStorage.getItem('token')) localStorage.setItem('token', renewed)
+    return r
+  },
   (err) => {
     // Only a rejected token ends the session; network or server errors never log the user out
     if (err.response?.status === 401 && localStorage.getItem('token') && !err.config.url.startsWith('/auth/')) {

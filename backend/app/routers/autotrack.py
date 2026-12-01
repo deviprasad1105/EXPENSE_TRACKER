@@ -58,7 +58,7 @@ def _received(m: BankMessageIn) -> datetime | None:
     return None
 
 
-def _record_batch(db: Session, user: User, messages: list[BankMessageIn]) -> BankBatchOut:
+def _record_batch(db: Session, user: User, messages: list[BankMessageIn], notify: bool = False) -> BankBatchOut:
     """Record each message on its own: one that fails (a message nobody foresaw, a database hiccup) is kept as
     "couldn't read" instead of failing the whole batch, which the phone would otherwise send again and again."""
     results, counts = [], Counter()
@@ -76,6 +76,8 @@ def _record_batch(db: Session, user: User, messages: list[BankMessageIn]) -> Ban
         counts[msg.status if new else "SEEN"] += 1
         if new:
             results.append(msg)
+    if notify:
+        svc.announce(db, user, results)
     db.commit()
     return BankBatchOut(results=[BankMessageOut.model_validate(r) for r in results], counts=dict(counts))
 
@@ -227,4 +229,5 @@ def ping(x_device_token: str | None = Header(default=None), db: Session = Depend
 @device_router.post("/messages", response_model=BankBatchOut)
 def device_messages(data: BankMessagesIn, x_device_token: str | None = Header(default=None), db: Session = Depends(get_db)):
     """New bank messages from the phone. Answers 200 with what became of each, so the phone doesn't send them again."""
-    return _record_batch(db, _device_user(db, x_device_token), data.messages)
+    # Sent by the phone as they arrive: tell the user in the app too (a scan or a paste on the page doesn't)
+    return _record_batch(db, _device_user(db, x_device_token), data.messages, notify=True)

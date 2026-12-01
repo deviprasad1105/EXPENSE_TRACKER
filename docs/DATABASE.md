@@ -574,6 +574,7 @@ A bank account, card, wallet or cash that money is received in or spent from.
 | `bank` | VARCHAR2(60), nullable | |
 | `kind` | VARCHAR2(15) | `SAVINGS`, `CURRENT`, `SALARY`, `CREDIT_CARD`, `WALLET` or `CASH`. |
 | `last4` | VARCHAR2(4), nullable | Last four digits only; the full number is never stored. |
+| `card_last4` | VARCHAR2(4), nullable | A bank account's debit card (RuPay, Visa…) has its own number: its last four digits, so card payment alerts find the account. |
 | `opening_balance` | NUMBER(12,2) | Balance when the account was added. |
 | `is_primary` | SMALLINT | 1 = used when no account is chosen. At most one per user; the first account becomes primary. |
 | `is_active` | SMALLINT | 0 = closed: hidden from pickers, history kept. |

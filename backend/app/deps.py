@@ -1,13 +1,15 @@
+import time
 from dataclasses import dataclass
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Response, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .config import settings
 from .database import get_db
 from .models import ROLE_ADMIN, ROLE_ORG_ADMIN, STATUS_APPROVED, DataShare, User
-from .security import decode_access_token
+from .security import create_access_token, decode_access_token
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
@@ -21,7 +23,11 @@ ACCESS_ORG = "ORG"
 ORG_LOCKED_MESSAGE = "Your organisation's access has been locked. Contact your administrator."
 
 
-def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
+# The header a renewed session token comes back in; the frontend stores it in place of the old one
+NEW_TOKEN_HEADER = "X-New-Token"
+
+
+def get_current_user(response: Response, token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
     decoded = decode_access_token(token)
     user = db.get(User, decoded[0]) if decoded else None
     if not user or user.status != STATUS_APPROVED or decoded[1] != user.token_version:
@@ -30,6 +36,9 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Your account is locked", headers={"WWW-Authenticate": "Bearer"})
     if user.org_locked:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, ORG_LOCKED_MESSAGE, headers={"WWW-Authenticate": "Bearer"})
+    # Sliding session: a token in use gets a fresh expiry (at most once every JWT_RENEW_AFTER_MINUTES)
+    if time.time() - decoded[2] >= settings.jwt_renew_after_minutes * 60:
+        response.headers[NEW_TOKEN_HEADER] = create_access_token(user.id, user.token_version)
     return user
 
 

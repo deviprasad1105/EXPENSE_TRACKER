@@ -24,7 +24,10 @@ class Settings(BaseSettings):
     mfa_key: str = ""
     # How long after the password the authenticator code may be entered
     mfa_login_minutes: int = 5
-    jwt_expire_minutes: int = 720
+    # A session ends after this long without use (30 days). While it is used, the server sends a renewed token
+    # (X-New-Token header) at most once every JWT_RENEW_AFTER_MINUTES, so someone using the app stays signed in.
+    jwt_expire_minutes: int = 43200
+    jwt_renew_after_minutes: int = 60
 
     admin_username: str = "admin"
     admin_password: str = DEFAULT_ADMIN_PASSWORD

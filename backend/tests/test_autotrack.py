@@ -429,3 +429,85 @@ def test_balance_check_is_quiet_when_everything_adds_up(client, asha):
     _settings(client, asha)
     _send(client, asha, _with_balance(1, 100, 9900, 0), _with_balance(2, 200, 9700, 30))
     assert client.get("/api/autotrack/gaps", headers=headers(asha)).json() == []
+
+
+# A bank account's RuPay debit card has its own number, so its alerts carry the card's digits, not the account's
+RUPAY = f"Your RuPay Debit Card XX7788 has been used for Rs.120.00 at ZEPTO on {DAY:%d-%m-%y}. Avl Bal Rs 5000. -Axis Bank"
+
+
+def test_debit_card_digits_find_the_bank_account(client, db, asha):
+    acc = client.get("/api/accounts", headers=headers(asha)).json()
+    axis = next(a for a in acc if a["id"] == asha.ids["Axis Bank"])
+    r = client.put(f"/api/accounts/{axis['id']}", json={**axis, "card_last4": "7788"}, headers=headers(asha))
+    assert r.status_code == 200 and r.json()["card_last4"] == "7788" and r.json()["last4"] == "1234"
+    _settings(client, asha, mode="AUTO")
+    msg = _send(client, asha, RUPAY)["results"][0]
+    assert msg["status"] == "CREATED", msg
+    assert db.get(Expense, msg["expense_id"]).account_id == asha.ids["Axis Bank"]
+    # Saved by an older app that doesn't send the card's digits: they stay
+    old = {k: v for k, v in axis.items() if k != "card_last4"}
+    assert client.put(f"/api/accounts/{axis['id']}", json=old, headers=headers(asha)).json()["card_last4"] == "7788"
+
+
+def test_choosing_the_account_once_learns_the_debit_card(client, db, asha):
+    _settings(client, asha)
+    first, second = _send(client, asha, RUPAY, RUPAY.replace("120.00", "60.00").replace("ZEPTO", "BLINKIT"))["results"]
+    assert first["account_id"] is None and "Which account" in first["reason"]
+    r = client.post(f"/api/autotrack/messages/{first['id']}/accept", json={"account_id": asha.ids["Axis Bank"]},
+                    headers=headers(asha))
+    assert r.status_code == 200, r.text
+    axis = next(a for a in client.get("/api/accounts", headers=headers(asha)).json() if a["id"] == asha.ids["Axis Bank"])
+    # The account keeps its own digits; the card's are learned alongside
+    assert (axis["last4"], axis["card_last4"]) == ("1234", "7788")
+    waiting = next(m for m in client.get("/api/autotrack/messages", headers=headers(asha)).json() if m["id"] == second["id"])
+    assert waiting["account_id"] == asha.ids["Axis Bank"] and not waiting["reason"]
+
+
+def test_entering_card_digits_in_settings_fills_waiting_messages(client, asha):
+    _settings(client, asha)
+    msg = _send(client, asha, RUPAY)["results"][0]
+    assert msg["account_id"] is None
+    axis = next(a for a in client.get("/api/accounts", headers=headers(asha)).json() if a["id"] == asha.ids["Axis Bank"])
+    client.put(f"/api/accounts/{axis['id']}", json={**axis, "card_last4": "7788"}, headers=headers(asha))
+    waiting = next(m for m in client.get("/api/autotrack/messages", headers=headers(asha)).json() if m["id"] == msg["id"])
+    assert waiting["account_id"] == asha.ids["Axis Bank"] and not waiting["reason"]
+
+
+def _bell(db, user):
+    return [n.message for n in db.scalars(select(Notification).where(Notification.user_id == user.id,
+                                                                     Notification.kind == "AUTOTRACK"))]
+
+
+def _device_send(client, user, *bodies):
+    token = client.post("/api/autotrack/device-token", headers=headers(user)).json()["token"]
+    r = client.post("/api/autotrack/device/messages", headers={"X-Device-Token": token},
+                    json={"messages": [{"sender": "AX-AXISBK", "body": b, "source": "SMS"} for b in bodies]})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_what_the_phone_tracks_shows_in_the_bell(client, db, asha):
+    _settings(client, asha, mode="AUTO")
+    _device_send(client, asha, UPI)
+    assert _bell(db, asha) == ["Auto-tracked: ₹250.00 spent · SWIGGY LIMITED, recorded under Food."]
+
+
+def test_many_at_once_is_one_bell_notification(client, db, asha):
+    _settings(client, asha, mode="AUTO")
+    unknown = f"INR 80.00 debited from A/c no. XX9999 on {DMY} UPI/P2M/631234560000/TEA STALL."
+    _device_send(client, asha, UPI, UPI.replace("250.00", "99.00").replace("631234567890", "631234567891"), unknown)
+    (text,) = _bell(db, asha)
+    assert text.startswith("Auto-tracked: recorded 2 (") and text.endswith("; 1 is waiting for you to check.")
+
+
+def test_review_mode_says_it_is_waiting(client, db, asha):
+    _settings(client, asha)
+    _device_send(client, asha, UPI)
+    assert _bell(db, asha) == ["Auto-tracked: ₹250.00 spent · SWIGGY LIMITED. Waiting for you to check it; it isn't "
+                               "counted until you add it."]
+
+
+def test_a_scan_or_paste_on_the_page_rings_no_bell(client, db, asha):
+    _settings(client, asha, mode="AUTO")
+    _send(client, asha, UPI)
+    assert _bell(db, asha) == []

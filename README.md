@@ -297,7 +297,9 @@ Most changes are web changes: deploy them to Vercel as usual, then run `npm run 
   password. Signing in with your old password instead makes the temporary one expire. **At most 2 resets per 15 days.** Without SMTP settings the emails are saved to
   `backend/mail_outbox/*.eml`, so you can test locally.
 - **Staying signed in**: a page refresh keeps you signed in, on the same page and viewing the same person. You are
-  only signed out when your token is rejected (expired after `JWT_EXPIRE_MINUTES`, or invalid). If the backend is
+  only signed out when your token is rejected (unused for `JWT_EXPIRE_MINUTES`, 30 days by default, or invalid).
+  While you use the app the server renews your token (at most once every `JWT_RENEW_AFTER_MINUTES`), so regular use
+  never signs you out. Changing your password still signs you out everywhere. If the backend is
   down you get a *Retry* screen instead.
 - **Plans (feature access)**: the admin chooses what each user can use under *Administration → Users → Plan*:
   **Expenses** (everything above), **Split bills**, **Subscriptions**, **Accounting** and **UPI tracker**. New users get Expenses only. A user without
