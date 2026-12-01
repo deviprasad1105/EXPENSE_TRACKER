@@ -22,7 +22,7 @@ const units = (h) => {
   if (h.units == null) return DASH
   const n = Number(h.units)
   const label = UNIT[h.kind] ?? ''
-  return `${n.toLocaleString('en-IN', { maximumFractionDigits: 6 })} ${n === 1 && label.endsWith('s') ? label.slice(0, -1) : label}`.trim()
+  return `${n.toLocaleString('en-IN', { maximumFractionDigits: 8 })} ${n === 1 && label.endsWith('s') ? label.slice(0, -1) : label}`.trim()
 }
 
 function Gain({ gain, pct, block }) {

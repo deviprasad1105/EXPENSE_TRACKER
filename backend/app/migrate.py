@@ -1,8 +1,8 @@
 """Startup schema sync: create missing tables and add columns that newer versions of the models introduced.
 
 `create_all` only creates tables that don't exist yet, so a column added to a model later would be missing from
-an existing database. This adds such columns (never drops or changes anything), with the model's default so
-existing rows get a value.
+an existing database. This adds such columns (never drops anything), with the model's default so
+existing rows get a value, and widens numeric columns a newer version made wider.
 """
 
 import gzip
@@ -56,6 +56,30 @@ def _upgrade_split_tables(engine: Engine) -> None:
     log.warning("Schema update: split bill tables moved to member-based participants")
 
 
+# (table, column, precision, scale): numeric columns a newer version made wider. Widening keeps every value.
+_WIDER = (
+    ("holdings", "units", 20, 8),  # was (18, 6): crypto is counted to 8 decimals (one satoshi)
+)
+
+
+def _widen_columns(engine: Engine) -> None:
+    """Give older databases the wider numeric columns. SQLite does not enforce a column's scale, so it is skipped."""
+    dialect = engine.dialect.name
+    if dialect not in ("postgresql", "oracle"):
+        return
+    inspector = inspect(engine)
+    with engine.begin() as conn:
+        for table, column, precision, scale in _WIDER:
+            col = next((c for c in inspector.get_columns(table) if c["name"].lower() == column), None)
+            if col is None or (getattr(col["type"], "scale", None) or 0) >= scale:
+                continue
+            if dialect == "oracle":
+                conn.execute(text(f"ALTER TABLE {table} MODIFY ({column} NUMBER({precision},{scale}))"))
+            else:
+                conn.execute(text(f"ALTER TABLE {table} ALTER COLUMN {column} TYPE NUMERIC({precision},{scale})"))
+            log.warning("Schema update: widened %s.%s to (%s,%s)", table, column, precision, scale)
+
+
 def _data_fixups(engine: Engine) -> None:
     """Idempotent corrections for rules newer versions enforce on existing rows."""
     with engine.begin() as conn:
@@ -100,4 +124,5 @@ def sync_schema(engine: Engine) -> None:
                 sql = f"ALTER TABLE {table.name} ADD ({ddl})" if oracle else f"ALTER TABLE {table.name} ADD COLUMN {ddl}"
                 conn.execute(text(sql))
                 log.warning("Schema update: added column %s.%s", table.name, col.name)
+    _widen_columns(engine)
     _data_fixups(engine)

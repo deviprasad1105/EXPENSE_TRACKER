@@ -615,7 +615,7 @@ Only `kind` and `name` are required; every figure is kept only when the user kno
 | `user_id` | INTEGER, FK → `app_users.id` | Owner. Indexed. |
 | `kind` | VARCHAR2(12) | `MUTUAL_FUND`, `STOCK`, `ETF`, `CRYPTO`, `GOLD`, `BOND`, `DEPOSIT` or `OTHER`. |
 | `name`, `platform`, `symbol` | VARCHAR2 | The scheme / share / coin, where it is held (Groww, Nuvama, CoinDCX...) and its ticker. |
-| `units` | NUMBER(18,6), nullable | Units, shares, coins or grams. |
+| `units` | NUMBER(20,8), nullable | Units, shares, coins or grams (8 decimals, so a coin can be counted to the satoshi). |
 | `invested`, `current_value` | NUMBER(14,2), nullable | Amount put in and what it is worth on `valued_on` (DATE, nullable). |
 | `note` | VARCHAR2(300), nullable | Free text. |
 | `is_active` | NUMBER(1) | 0 once sold: still listed, but left out of the totals. |
