@@ -25,7 +25,7 @@ KIND_BILL = "BILL"        # a card / utility bill is due
 # How the money moved
 CH_UPI, CH_CARD, CH_ATM, CH_BANK, CH_CARD_BILL, CH_AUTOPAY = "UPI", "CARD", "ATM", "BANK", "CARD_BILL", "AUTOPAY"
 
-_AMT = r"(?:rs[.:]?|inr|₹)\s*([\d,]+(?:\.\d{1,2})?)"  # Rs.10 / Rs:10 / INR 10 / ₹10
+_AMT = r"(?:rs[.:]?|inr|₹)\s*(?:dr\.?\s*)?([\d,]+(?:\.\d{1,2})?)"  # Rs.10 / Rs:10 / INR 10 / ₹10 / INR Dr. 10
 _AMOUNT = re.compile(_AMT, re.I)
 # "debited by 120.0" (some banks leave out Rs)
 _AMOUNT_VERB = re.compile(r"(?:debited|credited|sent|paid|received|spent|withdrawn|deducted)\s+(?:by|for|with|of)?\s*([\d,]+(?:\.\d{1,2})?)\b", re.I)
@@ -34,12 +34,26 @@ _NOT_TXN_AMOUNT = re.compile(
     r"(?:bal(?:ance)?|avl|avbl|available|limit|outstanding|total\s+(?:amt|amount)?\s*due|min(?:imum)?\.?\s*(?:amt|amount)?\s*due"
     r"|due\s+amount|amount\s+due)[\s.:-]*(?:is|of|:)?\s*$", re.I)
 _BALANCE = re.compile(r"(?:avl|avbl|available|a/c|clear|closing|total)?\s*bal(?:ance)?[\s.:-]*(?:is|of|:)?\s*(?:rs[.:]?|inr|₹)\s*(-?[\d,]+(?:\.\d{1,2})?)", re.I)
-_TOTAL_DUE = re.compile(r"(?:total\s+(?:amt\.?|amount)?\s*due|amount\s+due|total\s+outstanding|stmt\s+amt|statement\s+amount|bill\s+amount|bill\s+of)[\s.:-]*(?:is|of|:)?\s*" + _AMT, re.I)
+_TOTAL_DUE = re.compile(r"(?:total\s+(?:amt\.?|amount)?\s*due|total\s+(?:amt\.?|amount)|amount\s+due|total\s+outstanding|stmt\s+amt|statement\s+amount|bill\s+amount|bill\s+of)[\s.:-]*(?:is|of|:)?\s*" + _AMT, re.I)
 _MIN_DUE = re.compile(r"min(?:imum)?\.?\s*(?:amt\.?|amount)?\s*due[\s.:-]*(?:is|of|:)?\s*" + _AMT, re.I)
 _DUE_DATE = re.compile(r"(?:due\s*(?:date|on|by)?|pay\s+by|payable\s+by|by)[\s.:-]*(?:is|on)?\s*(\d{1,2}[-/.\s]?(?:\d{1,2}|[A-Za-z]{3,9})[-/.\s,]*\d{2,4})", re.I)
 
 _OTP = re.compile(r"\b(otp|one[\s-]?time\s+password|verification\s+code|passcode|password|cvv|mpin|activation\s+code)\b", re.I)
 _REQUEST = re.compile(r"\b(has\s+requested|requested\s+(?:money|rs|inr|₹)|collect\s+request|payment\s+request|request\s+(?:of|for)\s+(?:rs|inr|₹))", re.I)
+# Money that hasn't moved yet: "will be debited on 5th", "will be credited in 3 to 5 working days", "on approving"
+_FUTURE = re.compile(r"\b(will\s+be\s+(?:auto[\s-]?)?(?:debited|credited|deducted|charged|refunded|reversed|processed)"
+                     r"|on\s+approving|once\s+(?:you\s+)?approve|if\s+any\s+amount\s+(?:was|is|has\s+been)\s+deducted)\b", re.I)
+# Cash on delivery: nothing is paid until the parcel comes (then in cash)
+_COD = re.compile(r"\b(cod|cash\s+on\s+delivery|pay\s+on\s+delivery)\b", re.I)
+# Pay Later (buy now, pay later): a purchase on credit, paid off later like a card bill
+_PAY_LATER = re.compile(r"\bpay\s*later\b", re.I)
+_PAY_LATER_SPEND = re.compile(r"\b(availing\s+(?:\w+\s+){0,2}credit\s+of|order\s+on\s+[\w.&-]+\s+for\b.{0,60}?\bsuccessful)", re.I)
+_PAY_LATER_BRAND = re.compile(r"\b(flipkart|amazon|axio|simpl|lazypay|paytm|mobikwik|zestmoney|icici|kotak|hdfc|ola)\b", re.I)
+# "order on FLIPKART for 5342.00" (Pay Later messages leave out Rs)
+_ORDER_ON = re.compile(r"\border\s+on\s+([A-Za-z][\w .&'-]{1,40}?)\s+for\s+(?:rs\.?|inr|₹)?\s*([\d,]+\.\d{2})\b", re.I)
+# "towards mandate for APPLE MEDIA": the payee of an auto-debit
+_MANDATE_FOR = re.compile(r"\b(?:e-?mandate|mandate|auto[\s-]?pay|standing\s+instruction)\s+(?:for|of|to)\s+([A-Za-z0-9][\w .&'*/-]{1,60}?)"
+                          r"(?=\s+(?:on|ref|rrn|via|dated|avl|bal|for)\b|\s*[.;:(\n,]|\s*$)", re.I)
 # Not finished yet: the app sends another message when it completes (or fails)
 _PENDING = re.compile(r"\b(pending|processing|in\s+progress|awaiting\s+confirmation|will\s+be\s+(?:debited|updated))\b", re.I)
 _FAILED = re.compile(r"\b(failed|declined|unsuccessful|could\s+not\s+be\s+processed|was\s+not\s+successful|insufficient)\b", re.I)
@@ -89,7 +103,7 @@ _SEMI_CREDITED = re.compile(r";\s*([A-Za-z][\w .&'-]{1,60}?)\s+credited", re.I)
 # "from HDFC Bank A/c", "to your a/c", "by NEFT": the user's own bank or the channel, not the other party
 _NOT_A_PARTY = re.compile(
     r"^(?:your|a/?c|ac|acct|account|card|credit\s+card|debit\s+card|bank|\w+\s+bank\b|(?:rs|inr)\b|neft|imps|rtgs|upi|net\s*banking"
-    r"|atm|pos|cash|mobile|the|a|an|self|xx|\d|block|transfer|deposit|no\.?$)(?:\b|$)", re.I)
+    r"|atm|pos|cash|mobile|the|a|an|self|xx|\d|block|transfer|deposit|mandate|click|https?|www|no\.?$)(?:\b|$)", re.I)
 # Where a bank's own footer starts after the payee in a UPI narration ("SWIGGY LIMITED. Not you? SMS BLOCKUPI…")
 _FOOTER = re.compile(r"\.\s|\s+(?:not\s+you|if\s+not|call|sms\s|-\s*\w+\s+bank|avl|bal)\b", re.I)
 _CARD_BILL_DEBIT = re.compile(r"\b(credit\s*card\s+(?:bill|payment|dues?)|towards\s+(?:your\s+)?(?:\w+\s+)?credit\s*card|cc\s+(?:bill|payment)|card\s+bill\s+payment|billdesk.*card|cred\s+club)\b", re.I)
@@ -105,6 +119,9 @@ _AUTOPAY = re.compile(r"\b(auto[\s-]?pay|auto[\s-]?debit|mandate|si\s+executed|s
 _SALARY = re.compile(r"\b(salary|sal\s+for|payroll)\b", re.I)
 _INTEREST = re.compile(r"\b(interest|int\.?\s+pd|int\s+credit)\b", re.I)
 _REFUND = re.compile(r"\b(refund(?:ed)?|reversed|reversal|cashback)\b", re.I)
+# "Your Pay Later bill of Rs 11030 will be debited on 5th": a bill only with "will be debited" (an app's
+# "Pay your bill of ₹540 now" is an ad)
+_BILL_OF = re.compile(r"\bbill\s+of\s+(?:rs\.?|inr|₹)", re.I)
 _BILL = re.compile(r"\b(statement|total\s+(?:amt\.?|amount)?\s*due|min(?:imum)?\.?\s*(?:amt\.?|amount)?\s*due|amount\s+due|bill\s+(?:is\s+)?(?:generated|due)|due\s+(?:date|on|by)|payment\s+due|pay\s+by)\b", re.I)
 
 # DLT sender headers: "AD-HDFCBK", "VM-SBIUPI-S", "JD-AXISBK-T", or the bare code
@@ -212,7 +229,8 @@ def _txn_amount(flat: str) -> Decimal | None:
             value = _money(m.group(1))
             if value is not None:
                 return value
-    return None
+    m = _ORDER_ON.search(flat)
+    return _money(m.group(2)) if m else None
 
 
 def parse_date(text: str) -> date | None:
@@ -267,6 +285,11 @@ def _party(text: str, flat: str, direction: str, channel: str) -> str | None:
         return "Salary"
     if direction == CREDIT and _INTEREST.search(flat):
         return "Interest"
+    if direction == DEBIT:
+        for rx in (_MANDATE_FOR, _ORDER_ON):
+            m = rx.search(flat)
+            if m and _clean_party(m.group(1)):
+                return _clean_party(m.group(1))
     tries = []
     if channel in (CH_CARD, CH_ATM) or direction == DEBIT:
         tries += [_AT, _ON_DATE_ON, _INFO]
@@ -312,15 +335,23 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
         raise NotATransaction("The message is empty")
     if _OTP.search(flat):
         raise NotATransaction("A one-time password or security message, not a transaction")
-    if _REQUEST.search(flat) and not re.search(r"\b(debited|credited)\b", flat, re.I):
+    future = _FUTURE.search(flat)
+    if _REQUEST.search(flat) and (future or not re.search(r"\b(debited|credited)\b", flat, re.I)):
         raise NotATransaction("A payment request, not a payment")
-    if _FAILED.search(flat) and not _REFUND.search(flat):
+    if _FAILED.search(flat) and (future or not _REFUND.search(flat)):
         raise NotATransaction("A failed or declined payment: no money moved")
+    if _COD.search(flat) and not re.search(r"\b(debited|credited|spent|withdrawn)\b", flat, re.I):
+        raise NotATransaction("Cash on delivery: nothing was paid from an account")
     bank = bank_for_sender(sender)
-    debit, credit = _DEBIT.search(flat), _CREDIT.search(flat)
+    pay_later_spend = bool(_PAY_LATER.search(flat) and _PAY_LATER_SPEND.search(flat))
+    debit, credit = _DEBIT.search(flat) or pay_later_spend, _CREDIT.search(flat)
+    if _PAY_LATER.search(flat) and not bank:
+        brand = _PAY_LATER_BRAND.search(flat)
+        bank = f"{brand.group(1).capitalize()} Pay Later" if brand else "Pay Later"
 
     # A bill that is due (card statement, utility bill): only when the message isn't itself about money moving
-    if _BILL.search(flat) and not (debit and re.search(r"\b(debited|spent|withdrawn)\b", flat, re.I)) and not _CARD_PAYMENT_RECEIVED.search(flat):
+    moved = debit and re.search(r"\b(debited|spent|withdrawn)\b", flat, re.I) and not future
+    if (_BILL.search(flat) or (future and _BILL_OF.search(flat))) and not moved and not _CARD_PAYMENT_RECEIVED.search(flat):
         total = _TOTAL_DUE.search(flat)
         amount = _money(total.group(1)) if total else _txn_amount(flat)
         if amount is None:
@@ -329,17 +360,20 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
         if amount is None:
             raise Unreadable("A bill or statement message without an amount")
         due = _DUE_DATE.search(flat)
+        due_date = parse_date(due.group(1)) if due else _day_of_month(flat, received)
         min_due = _MIN_DUE.search(flat)
         last4 = _LAST4.search(flat)
         return ParsedBank(
             kind=KIND_BILL, amount=amount, bank=bank, channel=CH_CARD_BILL,
             last4=_digits(last4),
-            due_date=parse_date(due.group(1)) if due else None,
+            due_date=due_date,
             min_due=_money(min_due.group(1)) if min_due else None,
             is_credit_card=bool(re.search(r"\bcard\b", flat, re.I)),
             txn_date=received,
         )
 
+    if future:
+        raise NotATransaction("Not paid yet: it is recorded when the bank's message arrives")
     if _PENDING.search(flat) and not re.search(r"\b(debited|credited|spent|withdrawn)\b", flat, re.I):
         raise NotATransaction("A pending payment: it is recorded when the completed message arrives")
     if _PROMO.search(flat) and not (debit or credit):
@@ -360,8 +394,12 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
     if amount > Decimal("9999999999.99"):
         raise Unreadable("The amount is too large")
 
-    if _CARD_PAYMENT_RECEIVED.search(flat) or (direction == DEBIT and _CARD_BILL_DEBIT.search(flat)):
+    upi_payee = UPI_PATH_RE.search(text) or _UPI_REF_PATH.search(text)
+    pays_pay_later = direction == DEBIT and not pay_later_spend and bool(upi_payee and _PAY_LATER.search(upi_payee.group(1)))
+    if _CARD_PAYMENT_RECEIVED.search(flat) or (direction == DEBIT and _CARD_BILL_DEBIT.search(flat)) or pays_pay_later:
         channel = CH_CARD_BILL
+    elif pay_later_spend:
+        channel = CH_CARD
     elif _ATM.search(flat) and direction == DEBIT:
         channel = CH_ATM
     elif _UPI.search(flat) or VPA_RE.search(flat) or (sender and _UPI_APPS.search(sender)):
@@ -381,15 +419,35 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
     return ParsedBank(
         kind=KIND_TXN, amount=amount, direction=direction, channel=channel, bank=bank,
         last4=_digits(last4),
-        party=_party(text, flat, direction, channel) if channel != CH_CARD_BILL else None,
+        # A Pay Later purchase names the shop only as "order on FLIPKART for …"; the rest is the lender's small print
+        party=None if channel == CH_CARD_BILL else (_clean_party(_ORDER_ON.search(flat).group(1)) if _ORDER_ON.search(flat) else None)
+        if pay_later_spend else _party(text, flat, direction, channel),
         vpa=vpas[-1] if direction == DEBIT and vpas else (vpas[0] if vpas else None),
         ref=ref, balance=_balance(bal.group(1)) if bal else None,
         txn_date=_date_near(parse_date(flat), received),
         # Paying a card bill from the bank: the account in the message is the bank's; the card is where it went
         is_credit_card=(channel == CH_CARD_BILL and direction == CREDIT)
-        or (channel != CH_CARD_BILL and bool(re.search(r"\bcredit\s*card\b", flat, re.I))),
-        card_name=_card_name(flat) if channel == CH_CARD_BILL else None,
+        or (channel != CH_CARD_BILL and (bool(re.search(r"\bcredit\s*card\b", flat, re.I)) or pay_later_spend)),
+        card_name=(_clean_party(_FOOTER.split(upi_payee.group(1), 1)[0]) if pays_pay_later else _card_name(flat))
+        if channel == CH_CARD_BILL else None,
     )
+
+
+def _day_of_month(flat: str, received: date) -> date | None:
+    """"will be debited on 5th (of this month)": that day this month, or next month once it has passed."""
+    m = re.search(r"\bon\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b", flat, re.I)
+    if not m:
+        return None
+    day = int(m.group(1))
+    for ahead in (0, 1):
+        y, mo = received.year + (received.month + ahead - 1) // 12, (received.month + ahead - 1) % 12 + 1
+        try:
+            d = date(y, mo, day)
+        except ValueError:
+            continue
+        if d >= received:
+            return d
+    return None
 
 
 def _card_name(flat: str) -> str | None:
@@ -402,11 +460,11 @@ def _card_name(flat: str) -> str | None:
 
 # ---------- a first category from the merchant's name (aliases the user makes take over) ----------
 _CATEGORY_WORDS = [
-    ("Food", r"swiggy|zomato|eatsure|domino|pizza|mcdonald|kfc|burger|cafe|restaurant|starbucks|chaayos|haldiram|bakery|dunzo|blinkit|zepto|instamart|bigbasket|grofers|dmart"),
+    ("Food", r"swiggy|zomato|eatsure|domino|pizza|mcdonald|kfc|burger|cafe|restaurant|starbucks|chaayos|haldiram|bakery|dunzo|blinkit|zepto|instamart|bigbasket|grofers|dmart|avenue\s*supermarts"),
     ("Travel", r"uber|ola\b|rapido|irctc|makemytrip|goibibo|redbus|indigo|air\s*india|vistara|akasa|metro|cleartrip|ixigo|yatra"),
     ("Fuel", r"petrol|fuel|hpcl|bpcl|iocl|indian\s*oil|bharat\s*petroleum|hindustan\s*petroleum|shell|nayara"),
     ("Shopping", r"amazon|flipkart|myntra|ajio|meesho|nykaa|tata\s*cliq|croma|reliance\s*digital|decathlon|ikea|lifestyle|westside|zudio"),
-    ("Entertainment", r"netflix|spotify|hotstar|prime\s*video|bookmyshow|pvr|inox|youtube|sonyliv|zee5|jiocinema"),
+    ("Entertainment", r"apple\s*media|apple\s*services|itunes|netflix|spotify|hotstar|prime\s*video|bookmyshow|pvr|inox|youtube|sonyliv|zee5|jiocinema"),
     ("Mobile", r"airtel|jio\b|vodafone|\bvi\b|recharge|bsnl"),
     ("Bills", r"electricity|bescom|msedcl|tata\s*power|adani\s*electric|torrent\s*power|water\s*bill|gas\s*bill|broadband|act\s*fibernet|mahanagar\s*gas|indane|bharatgas"),
     ("Health", r"pharmacy|apollo|medplus|1mg|pharmeasy|netmeds|hospital|clinic|diagnostic|practo"),
