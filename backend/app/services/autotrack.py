@@ -302,6 +302,7 @@ def _offer_account(db: Session, user: User, msg: BankMessage, parsed: ParsedBank
     if parsed.channel == CH_CARD_BILL or not msg.sender:
         return
     active = [a for a in accounts if a.is_active]
+    same: list[Account] = []
     if parsed.wallet_topup:
         name = parsed.party
         if not name or name == "Wallet top-up":
@@ -324,16 +325,67 @@ def _offer_account(db: Session, user: User, msg: BankMessage, parsed: ParsedBank
         which = parsed.bank or "a bank"
         if last4:
             which += f" {'card' if parsed.is_credit_card else 'a/c'} ••{last4}"
-        text = (f"A payment message from {which} ({rupees(parsed.amount)}) was read, but none of your accounts matches "
-                "it. Set up this account (or add these last digits to the one you have), or ignore these messages "
-                "from now on.")
-    key = sender_key(msg.sender)
-    asked = db.scalars(select(Notification.sender).where(Notification.user_id == user.id, Notification.kind == ACCOUNT_KIND))
-    if any(sender_key(s) == key for s in asked):
+        # Accounts at that bank (of the same sort) with no digits on file may be this one: the user is asked which,
+        # since they may also have a second account there
+        same = [a for a in active if bank_words and bank_words <= _words(f"{a.name} {a.bank or ''}")
+                and not (a.last4 or a.card_last4) and (a.kind == CARD_KIND) == bool(parsed.is_credit_card)] if last4 else []
+        if same:
+            names = " or ".join(f"“{a.name}”" for a in same[:3])
+            text = (f"A payment message from {which} ({rupees(parsed.amount)}) was read. Is it your {names} account? "
+                    f"If yes, ••{last4} is saved on it so its payments are matched from now on. If it's another account, "
+                    "set it up.")
+        else:
+            text = (f"A payment message from {which} ({rupees(parsed.amount)}) was read, but none of your accounts "
+                    "matches it. Set up this account (or add these last digits to the one you have), or ignore these "
+                    "messages from now on.")
+    # Asked once for each new thing: this sender with these digits (or this wallet), answered or not
+    key = (sender_key(msg.sender), last4 or name.lower())
+    asked = db.execute(select(Notification.sender, Notification.link).where(Notification.user_id == user.id,
+                                                                            Notification.kind == ACCOUNT_KIND)).all()
+    if any(_ask_key(s, link) == key for s, link in asked):
         return
     params = {k: v for k, v in {"add": kind, "name": name, "bank": bank, "last4": last4}.items() if v}
+    if not parsed.wallet_topup and same:
+        params["same"] = ",".join(str(a.id) for a in same[:3])
+        # A debit card's digits go to the card's field, the account's to the account's
+        if parsed.channel == CH_CARD and not parsed.is_credit_card:
+            params["field"] = "card_last4"
     link = "/settings?" + urlencode(params) + "#accounts"
     db.add(Notification(user_id=user.id, kind=ACCOUNT_KIND, message=text[:500], link=link[:300], sender=msg.sender[:80]))
+
+
+def _ask_key(sender: str | None, link: str | None) -> tuple:
+    """What an earlier "set up / is it your account?" question was about: its sender and digits (or wallet name)."""
+    from urllib.parse import parse_qs, urlsplit
+
+    q = {k: v[0] for k, v in parse_qs(urlsplit(link or "").query).items()}
+    return sender_key(sender), q.get("last4") or (q.get("name") or "").lower()
+
+
+def confirm_account(db: Session, user: User, notification_id: int, account_id: int) -> tuple[Account, int]:
+    """The user says the account a "Is it your … account?" question names is theirs: its last digits are saved on it,
+    and waiting messages with those digits get it. Returns the account and how many messages were filled in."""
+    from urllib.parse import parse_qs, urlsplit
+
+    n = db.get(Notification, notification_id)
+    if not n or n.user_id != user.id or n.kind != ACCOUNT_KIND or not n.link:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+    q = {k: v[0] for k, v in parse_qs(urlsplit(n.link).query).items()}
+    if str(account_id) not in (q.get("same") or "").split(","):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That isn't one of the accounts this question was about")
+    account = db.get(Account, account_id)
+    digits = q.get("last4") or ""
+    if not account or account.user_id != user.id or not re.fullmatch(r"\d{4}", digits):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That account can't be updated")
+    field = "card_last4" if q.get("field") == "card_last4" else "last4"
+    current = getattr(account, field)
+    if current and current != digits:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{account.name} already has other last digits (••{current})")
+    setattr(account, field, digits)
+    n.is_read = True
+    db.flush()
+    filled = fill_waiting(db, user.id, account)
+    return account, filled
 
 
 def record_message(db: Session, user: User, sender: str | None, body: str, received_at: datetime | None,

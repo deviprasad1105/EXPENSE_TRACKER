@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { checkInvestments } from '../components/InvestPrompt'
 import { Link, useLocation } from 'react-router-dom'
 import AccountBalanceOutlined from '@mui/icons-material/AccountBalanceOutlined'
@@ -272,6 +272,66 @@ function Accounts({ user, save }) {
   const open = accounts.filter((a) => a.is_active)
   const setF = (k) => (e) => setForm({ ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
   const setT = (k) => (e) => setTransfer({ ...transfer, [k]: e.target.value })
+  // Editing an account opens its form right under it (and brings it into view), not at the bottom of the list
+  const editRef = useRef(null)
+  useEffect(() => {
+    if (form?.id) editRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }, [form?.id])
+
+  const accountForm = form && (
+    <form className="inline-form" onSubmit={submitAccount}>
+      <div>
+        <label>Name</label>
+        <input value={form.name} onChange={setF('name')} placeholder="e.g. HDFC Salary" required maxLength={60} />
+      </div>
+      <div>
+        <label>Bank</label>
+        <input value={form.bank} onChange={setF('bank')} placeholder="Optional" maxLength={60} />
+      </div>
+      <div>
+        <label>Type</label>
+        <select value={form.kind} onChange={setF('kind')}>
+          {Object.entries(ACCOUNT_KINDS).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label>Last 4 digits</label>
+        <input value={form.last4} onChange={setF('last4')} pattern="\d{4}" maxLength={4} inputMode="numeric" placeholder="Optional" />
+      </div>
+      {HAS_DEBIT_CARD.has(form.kind) && (
+        <div>
+          <label>Debit card last 4 digits</label>
+          <input value={form.card_last4} onChange={setF('card_last4')} pattern="\d{4}" maxLength={4} inputMode="numeric" placeholder="Optional"
+            title="Your debit card (RuPay, Visa…) has its own number. With its last 4 digits, card payments are found on this account." />
+        </div>
+      )}
+      <div>
+        <label>Balance when added</label>
+        <input type="number" step="0.01" value={form.opening_balance} onChange={setF('opening_balance')} placeholder="0" />
+      </div>
+      <div className="checks" style={{ paddingBottom: 10 }}>
+        <label className="check">
+          <input type="checkbox" checked={form.is_primary} onChange={setF('is_primary')} /> Primary
+        </label>
+        {form.id && (
+          <label className="check">
+            <input type="checkbox" checked={!form.is_active} onChange={(e) => setForm({ ...form, is_active: !e.target.checked })} /> Closed
+          </label>
+        )}
+      </div>
+      <div className="form-actions span-all" style={{ gridColumn: '1 / -1' }}>
+        <button type="button" className="btn ghost" onClick={() => setForm(null)}>
+          Cancel
+        </button>
+        <button className="btn">{form.id ? 'Save account' : 'Add account'}</button>
+      </div>
+    </form>
+  )
+
 
   return (
     <div className="card" id="accounts">
@@ -305,7 +365,8 @@ function Accounts({ user, save }) {
             </thead>
             <tbody>
               {accounts.map((a) => (
-                <tr key={a.id} className={a.is_active ? '' : 'dim'}>
+                <Fragment key={a.id}>
+                <tr className={a.is_active ? '' : 'dim'}>
                   <td>
                     <b>{accountLabel(a)}</b>
                     <div className="hint">
@@ -338,6 +399,12 @@ function Accounts({ user, save }) {
                     </div>
                   </td>
                 </tr>
+                {form?.id === a.id && (
+                  <tr className="account-edit-row" ref={editRef}>
+                    <td colSpan={5}>{accountForm}</td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -345,59 +412,7 @@ function Accounts({ user, save }) {
       )}
       {!accounts.length && !form && <p className="muted">No accounts yet. Add your salary account, spending account, cards or cash wallet.</p>}
 
-      {form && (
-        <form className="inline-form" onSubmit={submitAccount}>
-          <div>
-            <label>Name</label>
-            <input value={form.name} onChange={setF('name')} placeholder="e.g. HDFC Salary" required maxLength={60} />
-          </div>
-          <div>
-            <label>Bank</label>
-            <input value={form.bank} onChange={setF('bank')} placeholder="Optional" maxLength={60} />
-          </div>
-          <div>
-            <label>Type</label>
-            <select value={form.kind} onChange={setF('kind')}>
-              {Object.entries(ACCOUNT_KINDS).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label>Last 4 digits</label>
-            <input value={form.last4} onChange={setF('last4')} pattern="\d{4}" maxLength={4} inputMode="numeric" placeholder="Optional" />
-          </div>
-          {HAS_DEBIT_CARD.has(form.kind) && (
-            <div>
-              <label>Debit card last 4 digits</label>
-              <input value={form.card_last4} onChange={setF('card_last4')} pattern="\d{4}" maxLength={4} inputMode="numeric" placeholder="Optional"
-                title="Your debit card (RuPay, Visa…) has its own number. With its last 4 digits, card payments are found on this account." />
-            </div>
-          )}
-          <div>
-            <label>Balance when added</label>
-            <input type="number" step="0.01" value={form.opening_balance} onChange={setF('opening_balance')} placeholder="0" />
-          </div>
-          <div className="checks" style={{ paddingBottom: 10 }}>
-            <label className="check">
-              <input type="checkbox" checked={form.is_primary} onChange={setF('is_primary')} /> Primary
-            </label>
-            {form.id && (
-              <label className="check">
-                <input type="checkbox" checked={!form.is_active} onChange={(e) => setForm({ ...form, is_active: !e.target.checked })} /> Closed
-              </label>
-            )}
-          </div>
-          <div className="form-actions span-all" style={{ gridColumn: '1 / -1' }}>
-            <button type="button" className="btn ghost" onClick={() => setForm(null)}>
-              Cancel
-            </button>
-            <button className="btn">{form.id ? 'Save account' : 'Add account'}</button>
-          </div>
-        </form>
-      )}
+      {form && !form.id && accountForm}
 
       <div className="setting-row" style={{ marginTop: 8 }}>
         <div>
