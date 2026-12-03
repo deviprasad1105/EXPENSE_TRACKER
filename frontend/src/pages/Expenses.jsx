@@ -131,15 +131,34 @@ export default function Expenses() {
     if (r) setFilters({ ...filters, start: r[0], end: r[1] })
   }
   const ed = (k) => (ev) => setEditing({ ...editing, [k]: ev.target.value })
+  // The account an entry being edited is in: any open account, or the one it is in now even if closed since
+  const accountPicker = editing && accounts.length > 0 && (
+    <select
+      value={editing.account_id ?? ''}
+      onChange={(ev) => setEditing({ ...editing, account_id: ev.target.value ? Number(ev.target.value) : null })}
+      aria-label={editing.kind === 'received' ? 'Received in' : 'Paid from'}
+    >
+      <option value="">No account</option>
+      {accounts
+        .filter((a) => a.is_active || a.id === editing.account_id)
+        .map((a) => (
+          <option key={a.id} value={a.id}>
+            {accountLabel(a)}
+          </option>
+        ))}
+    </select>
+  )
 
   const saveEdit = async () => {
     try {
       const { id, kind, category, note, before } = editing
       if (kind === 'received') {
-        await api.put(`/funds/${id}`, { source: editing.source, category, note: note || null })
+        await api.put(`/funds/${id}`, { source: editing.source, category, note: note || null, account_id: editing.account_id || null })
       } else {
         const { expense_date, item_name, quantity, amount } = editing
-        await api.put(`/expenses/${id}`, { expense_date, item_name, category, quantity: Number(quantity), amount: Number(amount), note })
+        await api.put(`/expenses/${id}`, {
+          expense_date, item_name, category, quantity: Number(quantity), amount: Number(amount), note, account_id: editing.account_id || null,
+        })
       }
       setEditing(null)
       setMsg({ type: 'ok', text: kind === 'received' ? 'Money received updated' : 'Expense updated' })
@@ -331,7 +350,7 @@ export default function Expenses() {
                           ))}
                         </select>
                       </td>
-                      <td className="muted">{acct}</td>
+                      <td>{accountPicker || <span className="muted">{acct}</span>}</td>
                       <td />
                       <td className="num strong net-pos">{money(r.amount)}</td>
                       <td>
@@ -366,7 +385,7 @@ export default function Expenses() {
                           ))}
                         </select>
                       </td>
-                      <td className="muted">{acct}</td>
+                      <td>{accountPicker || <span className="muted">{acct}</span>}</td>
                       <td className="num">
                         <input className="w-amt" type="number" step="0.01" value={editing.amount} onChange={ed('amount')} />
                         <div className="hint">
@@ -423,7 +442,10 @@ export default function Expenses() {
                                   setEditing(
                                     row.kind === 'sent'
                                       ? { ...r, kind: 'sent', key: row.key, before: r }
-                                      : { id: r.id, kind: 'received', key: row.key, source: r.source, category: r.category || 'Money received', note: r.note, before: r },
+                                      : {
+                                          id: r.id, kind: 'received', key: row.key, source: r.source, category: r.category || 'Money received',
+                                          note: r.note, account_id: r.account_id, before: r,
+                                        },
                                   )
                                 }}
                                 title="Edit"

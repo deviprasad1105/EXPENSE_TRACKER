@@ -119,6 +119,7 @@ export default function AutoTracking() {
         <Msg msg={msg} />
         <PastCard phone={phone} settings={settings} run={run} busy={busy} setMsg={setMsg} />
         <ReviewList items={pending} accounts={accounts} categories={categories} run={run} busy={busy} setMsg={setMsg} />
+        <IgnoredSenders setMsg={setMsg} />
       </div>
     )
   }
@@ -156,6 +157,7 @@ export default function AutoTracking() {
       {settings && !settings.enabled && <Alert type="warn">Auto-tracking is off: messages are kept but nothing is recorded. Turn it on above.</Alert>}
 
       <ReviewList items={pending} accounts={accounts} categories={categories} run={run} busy={busy} setMsg={setMsg} />
+      <IgnoredSenders setMsg={setMsg} />
 
       {gaps.length > 0 && <GapsCard gaps={gaps} run={run} busy={busy} setMsg={setMsg} />}
 
@@ -523,6 +525,39 @@ const PAGE = 50
  * The bar above the list acts on everything selected (record into one account and category, don't record, remove);
  * a line opens to its full form to change one message.
  */
+/** Senders the user chose to ignore (from a "set up this account?" notification): shown only when there are some. */
+function IgnoredSenders({ setMsg }) {
+  const [list, setList] = useState([])
+  const load = useCallback(() => api.get('/autotrack/ignored').then((r) => setList(r.data)).catch(() => {}), [])
+  useEffect(() => {
+    load()
+  }, [load])
+  if (!list.length) return null
+  const undo = async (row) => {
+    try {
+      await api.delete(`/autotrack/ignored/${row.id}`)
+      setMsg({ type: 'ok', text: `Messages from ${row.sender} will be read again.` })
+      load()
+    } catch (e) {
+      setMsg({ type: 'error', text: errorMessage(e) })
+    }
+  }
+  return (
+    <div className="card">
+      <h3>Ignored senders</h3>
+      <p className="muted small">Their messages aren't read. Messages already read stay as they are.</p>
+      <ul className="list">
+        {list.map((row) => (
+          <li key={row.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="grow strong">{row.sender}</span>
+            <button className="btn ghost small" onClick={() => undo(row)}>Read again</button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function ReviewList({ items, accounts, categories, run, busy, setMsg }) {
   const [group, setGroup] = useState('all')
   const [query, setQuery] = useState('')

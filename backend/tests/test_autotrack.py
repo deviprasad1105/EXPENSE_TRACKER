@@ -555,3 +555,136 @@ def test_a_pay_later_bill_to_be_debited_is_a_bill():
 def test_skips_orders_requests_and_money_not_moved_yet(text):
     with pytest.raises(NotATransaction):
         parse_bank_message(text, "JM-SHOPPE", date(2026, 12, 1))
+
+
+# ---------- one payment told twice, too far apart to be sure ----------
+def _bank_credit(last4="1234", when=None):
+    return {"sender": "AX-ICICIT", "source": "SMS", "received_at": (when or datetime.combine(DAY, datetime.min.time()).replace(hour=10)).isoformat(),
+            "body": f"Dear Customer, Acct XX{last4} is credited with Rs 3840.00 on {DAY:%d-%b-%y} from RAVI KUMAR. UPI:631200001111-ICICI Bank."}
+
+
+def _phonepe_credit(hour=13):
+    return {"sender": "PhonePe", "source": "SMS", "received_at": datetime.combine(DAY, datetime.min.time()).replace(hour=hour).isoformat(),
+            "body": "You received ₹3,840 from RAVI KUMAR on PhonePe"}
+
+
+def test_the_same_amount_from_another_message_waits_for_the_user(client, db, asha):
+    _settings(client, asha)
+    first = _send(client, asha, _bank_credit())["results"][0]
+    second = _send(client, asha, _phonepe_credit())["results"][0]
+    assert second["status"] == "PENDING" and "may be the same" in second["reason"] and "also waiting" in second["reason"]
+    # The first one now says so too, and "Record all ready" takes neither
+    assert "may be the same" in db.get(BankMessage, first["id"]).reason
+    assert client.post("/api/autotrack/messages/accept-all", headers=headers(asha)).json()["recorded"] == 0
+
+
+def test_already_recorded_one_is_not_recorded_again_without_asking(client, db, asha):
+    _settings(client, asha, mode="AUTO")
+    acct = client.post("/api/accounts", json={"name": "ICICI", "last4": "7777", "kind": "SAVINGS"}, headers=headers(asha)).json()
+    first = _device_send_raw(client, asha, _bank_credit("7777"))["results"][0]
+    assert first["status"] == "CREATED", first["reason"]
+    second = _device_send_raw(client, asha, _phonepe_credit())["results"][0]
+    assert second["status"] == "PENDING" and "was already recorded" in second["reason"]
+    assert len(db.scalars(select(Fund).where(Fund.amount == Decimal("3840"))).all()) == 1
+    assert "may already be recorded" in _bell(db, asha)[-1]
+    # The user says it is a separate payment: it is recorded
+    r = client.post(f"/api/autotrack/messages/{second['id']}/accept", json={"account_id": acct["id"]}, headers=headers(asha))
+    assert r.status_code == 200 and r.json()["status"] == "CREATED"
+
+
+def test_same_amount_into_two_different_accounts_is_not_flagged(client, asha):
+    _settings(client, asha)
+    _send(client, asha, _bank_credit("1234"))
+    other = _bank_credit("5678")
+    other["body"] = other["body"].replace("631200001111", "631200002222")
+    assert "may be the same" not in (_send(client, asha, other)["results"][0]["reason"] or "")
+
+
+def _device_send_raw(client, user, *messages):
+    token = client.post("/api/autotrack/device-token", headers=headers(user)).json()["token"]
+    r = client.post("/api/autotrack/device/messages", headers={"X-Device-Token": token}, json={"messages": list(messages)})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+# ---------- wallet top-ups: the wallet says "credited", but the user's money went out ----------
+TOPUP = ("Dear Customer, your Milkbasket top-up was successful! Your account has been credited with Rs. 2500.0 on "
+         f"{DAY:%Y-%m-%d} 18:10:05. New Balance: Rs 2620.50. Thank you!")
+
+
+@pytest.mark.parametrize("text,party", [
+    (TOPUP, "Milkbasket"),
+    ("Rs 500 added to your Paytm Wallet. Updated balance Rs 620.", "Paytm"),
+])
+def test_a_wallet_top_up_is_money_going_out(text, party):
+    p = parse_bank_message(text, "JK-MLKBKT-S", DAY)
+    assert (p.direction, p.party, p.wallet_topup) == (DEBIT, party, True)
+
+
+@pytest.mark.parametrize("text", [
+    "Top-up loan of Rs 50000 credited to your A/c XX1234",
+    "Cashback of Rs 20 added to your Paytm wallet",
+])
+def test_loans_and_cashback_stay_money_received(text):
+    assert parse_bank_message(text, "AX-HDFCBK", DAY).direction == CREDIT
+
+
+def test_a_top_up_is_paid_from_the_only_bank_account(client, asha):
+    _settings(client, asha)
+    m = _send(client, asha, {"sender": "JK-MLKBKT-S", "body": TOPUP, "source": "SMS"})["results"][0]
+    assert (m["direction"], m["suggestion"], m["account_id"], m["name"], m["category"]) == (
+        "DEBIT", "EXPENSE", asha.ids["Axis Bank"], "Milkbasket", "Food")
+
+
+def test_a_top_up_of_a_wallet_kept_as_an_account_is_a_transfer(client, asha):
+    _settings(client, asha)
+    wallet = client.post("/api/accounts", json={"name": "Milkbasket", "kind": "WALLET"}, headers=headers(asha)).json()
+    m = _send(client, asha, {"sender": "JK-MLKBKT-S", "body": TOPUP, "source": "SMS"})["results"][0]
+    assert (m["suggestion"], m["account_id"], m["to_account_id"]) == ("TRANSFER", asha.ids["Axis Bank"], wallet["id"])
+
+
+# ---------- a bank, card or wallet that isn't one of the user's accounts: set it up, or ignore the sender ----------
+def _asks(db, user):
+    return db.scalars(select(Notification).where(Notification.user_id == user.id, Notification.kind == "AUTOTRACK_ACCOUNT")).all()
+
+
+def test_an_unknown_account_asks_once_to_set_it_up(client, db, asha):
+    _settings(client, asha)
+    unknown = f"INR 80.00 debited from A/c no. XX9999 on {DMY} UPI/P2M/631234560000/TEA STALL. - Axis Bank"
+    _send(client, asha, unknown, unknown.replace("80.00", "90.00").replace("631234560000", "631234560001"))
+    (n,) = _asks(db, asha)
+    assert "••9999" in n.message and n.sender == "AX-AXISBK"
+    assert n.link == "/settings?add=SAVINGS&name=Axis+Bank&bank=Axis+Bank&last4=9999#accounts"
+    # A known account asks nothing
+    _send(client, asha, UPI)
+    assert len(_asks(db, asha)) == 1
+
+
+def test_a_wallet_top_up_offers_a_wallet_account(client, db, asha):
+    _settings(client, asha)
+    _send(client, asha, {"sender": "JK-MLKBKT-S", "body": TOPUP, "source": "SMS"})
+    (n,) = _asks(db, asha)
+    assert n.message.startswith("A Milkbasket wallet top-up") and n.link == "/settings?add=WALLET&name=Milkbasket#accounts"
+
+
+def test_an_ignored_sender_is_not_read_any_more(client, db, asha):
+    _settings(client, asha)
+    _send(client, asha, {"sender": "JK-MLKBKT-S", "body": TOPUP, "source": "SMS"})
+    r = client.post("/api/autotrack/ignored", json={"sender": "JK-MLKBKT-S"}, headers=headers(asha))
+    assert r.status_code == 201
+    assert all(n.is_read for n in _asks(db, asha))
+    # Another variant of the same sender, another day's top-up: kept, but not read
+    later = TOPUP.replace("2500.0", "500.0")
+    m = _send(client, asha, {"sender": "VM-MLKBKT", "body": later, "source": "SMS"})["results"][0]
+    assert m["status"] == "IGNORED" and "ignore messages from VM-MLKBKT" in m["reason"]
+    # Undone: read again
+    (row,) = client.get("/api/autotrack/ignored", headers=headers(asha)).json()
+    assert client.delete(f"/api/autotrack/ignored/{row['id']}", headers=headers(asha)).status_code == 204
+    m = _send(client, asha, {"sender": "VM-MLKBKT", "body": later.replace("500.0", "600.0"), "source": "SMS"})["results"][0]
+    assert m["status"] == "PENDING"
+
+
+def test_ignoring_needs_your_own_entry(client, make_user, asha):
+    other = make_user("ravi", expense=True, upi=True)
+    row = client.post("/api/autotrack/ignored", json={"sender": "AX-AXISBK"}, headers=headers(asha)).json()
+    assert client.delete(f"/api/autotrack/ignored/{row['id']}", headers=headers(other)).status_code == 404

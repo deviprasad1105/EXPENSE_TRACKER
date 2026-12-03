@@ -466,6 +466,7 @@ class FundUpdate(BaseModel):
     source: str | None = Field(default=None, min_length=1, max_length=100)
     category: str | None = Field(default=None, min_length=1, max_length=50)
     note: str | None = Field(default=None, max_length=500)
+    account_id: int | None = None
 
 
 class FundOut(ORM, FundIn):
@@ -904,6 +905,18 @@ class NotificationOut(ORM):
     message: str
     ref_date: date | None
     is_read: bool
+    created_at: datetime
+    link: str | None = None
+    sender: str | None = None
+
+
+class IgnoredSenderIn(BaseModel):
+    sender: str = Field(min_length=1, max_length=80)
+
+
+class IgnoredSenderOut(ORM):
+    id: int
+    sender: str
     created_at: datetime
 
 

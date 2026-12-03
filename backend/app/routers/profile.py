@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -37,7 +37,7 @@ from ..schemas import (
     UsernameRequestOut,
     UserOut,
 )
-from ..security import create_access_token, hash_password, verify_password
+from ..security import create_access_token, hash_password, is_app_request, verify_password
 from ..services import mfa, otp
 from ..timeutil import now_local
 
@@ -131,7 +131,7 @@ def send_change_code(data: OtpRequestIn, user: User = Depends(get_current_user),
 
 
 @router.post("/password", response_model=TokenOut)
-def change_password(data: PasswordChange, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def change_password(data: PasswordChange, request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Needs the current password and a code: from the authenticator app when two-step sign-in is on, else emailed. Signs out every other device; the response carries a new
     token for this one."""
     if not verify_password(data.current_password, user.password_hash):
@@ -145,7 +145,7 @@ def change_password(data: PasswordChange, user: User = Depends(get_current_user)
     user.password_hash = hash_password(data.new_password)
     user.token_version += 1
     db.commit()
-    return TokenOut(access_token=create_access_token(user.id, user.token_version))
+    return TokenOut(access_token=create_access_token(user.id, user.token_version, app=is_app_request(request)))
 
 
 @router.post("/username", response_model=UserOut)

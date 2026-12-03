@@ -17,11 +17,11 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..database import get_db
 from ..deps import FEATURE_UPI, get_current_user, has_feature
-from ..models import MSG_BILL, MSG_FAILED, MSG_PENDING, STATUS_APPROVED, BankMessage, User
+from ..models import MSG_BILL, MSG_FAILED, MSG_PENDING, STATUS_APPROVED, AutoTrackIgnore, BankMessage, User
 from ..ratelimit import RateLimiter
 from ..schemas import (
     AutoTrackSettingsIn, AutoTrackSettingsOut, BankAcceptIn, BankBulkIn, BankBatchOut, BankMessageIn, BankMessageOut, BankMessagesIn,
-    DeviceTokenOut,
+    DeviceTokenOut, IgnoredSenderIn, IgnoredSenderOut,
 )
 from ..services import autotrack as svc
 from ..timeutil import today_local
@@ -199,6 +199,29 @@ def dismiss_message(message_id: int, user: User = Depends(get_current_user), db:
     svc.dismiss(msg)
     db.commit()
     return msg
+
+
+@router.get("/ignored", response_model=list[IgnoredSenderOut])
+def list_ignored(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Senders whose messages aren't read any more."""
+    return db.scalars(select(AutoTrackIgnore).where(AutoTrackIgnore.user_id == user.id).order_by(AutoTrackIgnore.sender)).all()
+
+
+@router.post("/ignored", response_model=IgnoredSenderOut, status_code=201)
+def add_ignored(data: IgnoredSenderIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Stop reading a sender's messages from now on (messages already read stay as they are)."""
+    row = svc.ignore_sender(db, user, data.sender)
+    db.commit()
+    return row
+
+
+@router.delete("/ignored/{ignore_id}", status_code=204)
+def remove_ignored(ignore_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    row = db.get(AutoTrackIgnore, ignore_id)
+    if not row or row.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+    db.delete(row)
+    db.commit()
 
 
 @router.delete("/messages/{message_id}", status_code=204)

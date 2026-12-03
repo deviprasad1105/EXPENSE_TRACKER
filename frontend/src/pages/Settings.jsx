@@ -203,6 +203,14 @@ function Accounts({ user, save }) {
   const [form, setForm] = useState(null) // account being added / edited
   const [transfer, setTransfer] = useState(null)
   const [msg, setMsg] = useState(null)
+  const location = useLocation()
+  // Opened from "set up this account?" (a bank message auto-tracking couldn't place): the form starts filled in
+  useEffect(() => {
+    const q = new URLSearchParams(location.search)
+    const kind = q.get('add')
+    if (!kind || !ACCOUNT_KINDS[kind]) return
+    setForm({ ...EMPTY_ACCOUNT, kind, name: q.get('name') || '', bank: q.get('bank') || '', last4: q.get('last4') || '' })
+  }, [location.search])
 
   const load = useCallback(async () => {
     const [a, t] = await Promise.all([

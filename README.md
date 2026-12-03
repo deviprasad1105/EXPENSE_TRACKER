@@ -1,7 +1,7 @@
 # Expense Tracker (Python + React + Postgres)
 
 Daily expense tracker with customisable daily items, a balance dashboard with charts, Excel/PDF reports,
-missed-entry reminders, a manager hierarchy, read-only sharing, profiles, and admin approval of new users.
+a manager hierarchy, read-only sharing, profiles, and admin approval of new users.
 An optional **Accounting** module keeps Tally-style double-entry books for a sole proprietor, with the Journal,
 General Ledger, Trial Balance, Trading and Profit & Loss Accounts, Balance Sheet, Cash Flow Statement and Bank
 Reconciliation. **Import past records** brings in history from other apps, bank statements and your own sheets
@@ -50,7 +50,7 @@ Data from the old Oracle schema was copied with `backend/scripts/oracle_to_postg
 4. Deploy. The first request creates the tables and the admin user.
 
 Scheduled jobs: there is no long-running process on Vercel, so APScheduler is off there (`VERCEL` is set) and
-Vercel Cron calls `/api/cron/daily-reminder` (15:30 UTC = 21:00 IST) and `/api/cron/subscriptions` (once a day).
+Vercel Cron calls `/api/cron/daily-reminder` (15:30 UTC = 21:00 IST; card bill reminders) and `/api/cron/subscriptions` (once a day).
 The Hobby plan allows only daily crons; on Pro set the subscriptions schedule to `5 * * * *` for hourly runs.
 To move local data to the hosted DB: `pg_dump` the local database and `psql` it into the new one.
 
@@ -168,9 +168,8 @@ needed.
   to (its invested amount and value), a bill payment and a subscription charge (`backend/app/services/linked.py`).
   Only a locked accounting period (Accounting → Settings → lock date) still blocks changes.
   Admins can always change it.
-- **Reminders**: every day at `REMINDER_HOUR:REMINDER_MINUTE` users with no entry for that day get a notification
-  (plus email if SMTP is set), and so does their direct manager. Missed days are back-filled for the last 7 days.
-  The app shows a banner, and a browser notification after 18:00.
+- **No entry today**: the app shows a banner (which can be hidden for the day). No notification or email is sent
+  for a day without expenses; the evening job at `REMINDER_HOUR:REMINDER_MINUTE` sends only card bill reminders.
 - **Dashboard** (*Overview*): this month's spending against the same day last month, the budget used, active
   subscriptions, and a *Smart insights* card. Below that: upcoming renewals (pause from there), spending by
   category (doughnut, with a warning badge on categories near or over their budget), budget progress bars, a
@@ -446,7 +445,7 @@ backend/app/
   ratelimit.py     per-IP sign-in / registration limits
   routers/         auth, admin, profile, expenses, daily_items, funds, dashboard, reports, shares, notifications, splits,
                    subscriptions, accounts, budgets
-  services/        summary (aggregations), reports (Excel/PDF), reminders, mailer (SMTP or .eml outbox),
+  services/        summary (aggregations), reports (Excel/PDF), mailer (SMTP or .eml outbox),
                    splits (bill splitting maths and balances), subscriptions (schedules, charges, reminders),
                    subscription_import (SMS parsing, detection in expenses), jobs (one run per period),
                    accounts (balances, primary account), budgets (limits and alerts),

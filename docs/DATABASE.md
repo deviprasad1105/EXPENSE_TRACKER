@@ -346,11 +346,13 @@ In-app notifications (the bell).
 | `ref_date` | DATE | For reminders: the day that had no entries. Used so the same day is never reminded twice. |
 | `is_read` | SMALLINT | |
 | `created_at` | DATE | |
+| `link` | VARCHAR2(300), nullable | Where its button goes when that depends on the notification (an account to set up, filled in). |
+| `sender` | VARCHAR2(80), nullable | The message sender an auto-tracking notification is about, so it can offer to ignore that sender. |
 
 | `kind` | Sent to | When |
 |---|---|---|
-| `MISSED_ENTRY` | the user | No expenses for a day. Sent by the daily job at `REMINDER_HOUR`, and back-filled for the last 7 days when notifications are opened. |
-| `TEAM_MISSED` | the user's direct manager | Same moment as `MISSED_ENTRY`. |
+| `MISSED_ENTRY` | the user | No expenses for a day. No longer sent; older rows may remain. |
+| `TEAM_MISSED` | the user's direct manager | Was sent with `MISSED_ENTRY`. No longer sent. |
 | `APPROVAL` | every admin | A new user registered. |
 | `USERNAME_REQUEST` | admins / the user | A username request was raised, approved or rejected. |
 | `SHARE` | the viewer | Someone shared their data with them. |
@@ -359,6 +361,7 @@ In-app notifications (the bell).
 | `SUBSCRIPTION_CHARGED` | the user | A subscription's charge date arrived and the charge was recorded. |
 | `SUBSCRIPTION_ENDED` | the user | A subscription passed its end date and was paused. |
 | `BUDGET_ALERT` | the user | This month's spending reached a budget's alert level, or went over the limit. |
+| `AUTOTRACK_ACCOUNT` | the user | Auto-tracking read a message from a bank, card or wallet that none of their accounts matches (once per sender). Offers to set the account up or to ignore that sender (`autotrack_ignores`). |
 | `SPLIT` | the other app-user members of a split group (plus anyone removed or paid); never guests | A group, member, bill or payment changed. Starts with `[group name] who:`. |
 | `INFO` | the user | e.g. the account was approved. |
 
@@ -894,6 +897,18 @@ next year's file). One row per user, kind and value; unique on (`user_id`, `kind
 | `updated_at` | TIMESTAMP | Last time the choice was made. |
 
 ---
+
+### `autotrack_ignores`
+
+Message senders a user chose to ignore: their messages are kept but not read for auto-tracking.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `id` | INTEGER, PK | |
+| `user_id` | INTEGER, FK → `app_users.id` | Indexed. |
+| `sender_key` | VARCHAR2(40) | The sender without its operator prefix and suffix (`JK-MLKBKT-S` → `MLKBKT`). Unique per user. |
+| `sender` | VARCHAR2(80) | The sender as it was ignored, shown on the Auto-tracking page. |
+| `created_at` | DATE | |
 
 ## Who can see and change what
 

@@ -10,7 +10,6 @@ from fastapi import APIRouter, Header, HTTPException, status
 
 from ..config import settings
 from ..services.cards import card_reminder_job
-from ..services.reminders import daily_reminder_job
 from ..services.subscriptions import subscription_job
 
 router = APIRouter(prefix="/api/cron", tags=["cron"])
@@ -25,8 +24,8 @@ def _authorise(authorization: str | None) -> None:
 @router.get("/daily-reminder")
 def run_daily_reminder(authorization: str | None = Header(default=None)):
     _authorise(authorization)
-    daily_reminder_job()
-    # Card bill reminders go out with the evening reminder (the host allows only a few scheduled calls a day)
+    # The evening call: card bill reminders (no "you didn't add expenses today" reminder is sent any more). The URL
+    # keeps its old name so the scheduled call in vercel.json still reaches it.
     card_reminder_job()
     return {"status": "ok"}
 

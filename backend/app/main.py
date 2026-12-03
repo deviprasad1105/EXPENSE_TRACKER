@@ -22,7 +22,6 @@ from .routers import (
 from .security import hash_password
 from .services import linked  # noqa: F401  (registers: linked records follow an edited expense or transfer)
 from .services.cards import card_reminder_job
-from .services.reminders import daily_reminder_job
 from .services.subscriptions import subscription_job
 from .timeutil import now_local
 
@@ -91,11 +90,6 @@ async def lifespan(app: FastAPI):
         yield
         return
     scheduler = BackgroundScheduler(timezone=settings.timezone)
-    scheduler.add_job(
-        daily_reminder_job,
-        CronTrigger(hour=settings.reminder_hour, minute=settings.reminder_minute, timezone=settings.timezone),
-        id="daily_reminder",
-    )
     scheduler.add_job(
         card_reminder_job,
         CronTrigger(hour=settings.reminder_hour, minute=settings.reminder_minute, timezone=settings.timezone),

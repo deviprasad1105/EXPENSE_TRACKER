@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AtSign, BellOff, BellRing, Gauge, CalendarX2, CheckCheck, Info, Repeat, Share2, ShieldAlert, Smartphone, SplitSquareHorizontal, UserCheck, UserX, Users } from 'lucide-react'
+import { AtSign, BellOff, BellRing, EyeOff, Landmark, Gauge, CalendarX2, CheckCheck, Info, Repeat, Share2, ShieldAlert, Smartphone, SplitSquareHorizontal, UserCheck, UserX, Users } from 'lucide-react'
 import api from '../api'
 import { PageHeader } from '../components/ui'
 import { useAppResumed } from '../components/QuickAdd'
@@ -23,6 +23,8 @@ const KIND = {
   CARD_DUE: { icon: CalendarX2, action: ['/cards', 'Pay'] },
   // What auto-tracking read from bank messages: recorded, or waiting to be checked
   AUTOTRACK: { icon: Smartphone, action: ['/auto-tracking', 'Open'] },
+  // A message from a bank, card or wallet that isn't one of the user's accounts: set it up, or ignore that sender
+  AUTOTRACK_ACCOUNT: { icon: Landmark, action: ['/settings#accounts', 'Set up account'] },
   INFO: { icon: Info },
 }
 
@@ -52,6 +54,16 @@ export default function Notifications() {
     load()
   }
   const unread = list.filter((n) => !n.is_read).length
+  const [ignored, setIgnored] = useState(null)
+  const ignore = async (n) => {
+    try {
+      await api.post('/autotrack/ignored', { sender: n.sender })
+      setIgnored(`Messages from ${n.sender} won't be read any more. Undo it on the Auto-tracking page.`)
+      load()
+    } catch {
+      setIgnored('Could not ignore it. Try again.')
+    }
+  }
 
   return (
     <div style={{ maxWidth: 900 }}>
@@ -60,6 +72,7 @@ export default function Notifications() {
           <CheckCheck size={16} /> Mark all as read
         </button>
       </PageHeader>
+      {ignored && <div className="alert info" style={{ marginBottom: 12 }}>{ignored}</div>}
       <div className="card flush">
         <ul className="list">
           {list.map((n) => {
@@ -75,9 +88,14 @@ export default function Notifications() {
                   <div className="when">{ago(n.created_at)}</div>
                 </div>
                 {k.action && (
-                  <Link to={k.action[0]} className="btn secondary small">
+                  <Link to={n.link || k.action[0]} className="btn secondary small">
                     {k.action[1]}
                   </Link>
+                )}
+                {n.kind === 'AUTOTRACK_ACCOUNT' && n.sender && (
+                  <button className="btn ghost small" onClick={(e) => (e.stopPropagation(), read(n), ignore(n))} title={`Don't read messages from ${n.sender} any more`}>
+                    <EyeOff size={14} /> Ignore
+                  </button>
                 )}
                 {!n.is_read && <span className="unread-dot" title="Unread" />}
               </li>

@@ -9,7 +9,7 @@ from app.config import Settings, settings
 from app.deps import NEW_TOKEN_HEADER
 from app.security import ALGORITHM, decode_access_token
 
-from .conftest import headers
+from .conftest import PASSWORD, headers
 
 
 def _token(user, issued_ago: timedelta) -> dict:
@@ -43,6 +43,45 @@ def test_sessions_last_thirty_days_by_default():
     # (JWT_EXPIRE_MINUTES in the environment overrides it: an old .env may still say 720, i.e. 12 hours)
     assert Settings.model_fields["jwt_expire_minutes"].default == 30 * 24 * 60
 
+
+
+def _days_left(token: str) -> float:
+    claims = jwt.decode(token, settings.jwt_secret, algorithms=[ALGORITHM])
+    return (claims["exp"] - claims["iat"]) / 86400
+
+
+def _login(client, username, extra: dict | None = None) -> str:
+    r = client.post("/api/auth/login", data={"username": username, "password": PASSWORD}, headers=extra or {})
+    assert r.status_code == 200
+    return r.json()["access_token"]
+
+
+def test_the_phone_app_stays_signed_in_like_other_apps(client, make_user):
+    make_user("asha", expense=True)
+    web = _login(client, "asha")
+    app = _login(client, "asha", {"X-Client": "android-app/1.12"})
+    iphone = _login(client, "asha", {"X-Client": "ios-app/1.12"})
+    assert abs(_days_left(web) - settings.jwt_expire_minutes / 1440) < 0.01
+    assert round(_days_left(app)) == round(_days_left(iphone)) == 365
+    assert decode_access_token(app)[3] and not decode_access_token(web)[3]
+
+
+def test_a_renewed_app_session_stays_an_app_session(client, make_user):
+    asha = make_user("asha", expense=True)
+    now = datetime.now(timezone.utc) - timedelta(hours=2)
+    payload = {"sub": str(asha.id), "ver": asha.token_version, "iat": now, "exp": now + timedelta(days=365), "app": 1}
+    old = jwt.encode(payload, settings.jwt_secret, algorithm=ALGORITHM)
+    renewed = client.get("/api/auth/me", headers={"Authorization": f"Bearer {old}"}).headers[NEW_TOKEN_HEADER]
+    assert decode_access_token(renewed)[3] and round(_days_left(renewed)) == 365
+
+
+def test_logout_everywhere_still_ends_an_app_session(client, make_user):
+    make_user("asha", expense=True)
+    app = _login(client, "asha", {"X-Client": "android-app/1.12"})
+    h = {"Authorization": f"Bearer {app}", "X-Client": "android-app/1.12"}
+    fresh = client.post("/api/auth/logout-all", headers=h).json()["access_token"]
+    assert client.get("/api/auth/me", headers=h).status_code == 401
+    assert decode_access_token(fresh)[3]
 
 def test_overview_counts_messages_waiting_for_review(client, make_user):
     asha = make_user("asha", expense=True, upi=True)

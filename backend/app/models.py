@@ -490,6 +490,20 @@ MSG_BILL = "BILL"            # a bill that is due
 MSG_DISMISSED = "DISMISSED"  # the user chose not to record it
 
 
+class AutoTrackIgnore(Base):
+    """A message sender the user chose to ignore: its messages are no longer read for auto-tracking."""
+
+    __tablename__ = "autotrack_ignores"
+    __table_args__ = (UniqueConstraint("user_id", "sender_key", name="uq_autotrack_ignore"),)
+
+    id: Mapped[int] = mapped_column(Integer, Identity(), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("app_users.id", ondelete="CASCADE"), nullable=False, index=True)
+    # The sender without its operator prefix and suffix ("JK-MLKBKT-S" -> "MLKBKT"), so every variant is caught
+    sender_key: Mapped[str] = mapped_column(String(40), nullable=False)
+    sender: Mapped[str] = mapped_column(String(80), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now_local)
+
+
 class BankMessage(Base):
     """A bank SMS or app notification the phone sent for auto-tracking, what was read from it and what became of it."""
 
@@ -573,6 +587,10 @@ class Notification(Base):
     ref_date: Mapped[date | None] = mapped_column(Date)
     is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now_local)
+    # Where its button goes, when that depends on the notification (an account to set up, filled in)
+    link: Mapped[str | None] = mapped_column(String(300))
+    # The message sender it is about (auto-tracking), so it can offer to ignore that sender
+    sender: Mapped[str | None] = mapped_column(String(80))
 
 
 class UsernameChangeRequest(Base):
