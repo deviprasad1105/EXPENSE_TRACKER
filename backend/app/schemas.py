@@ -910,6 +910,11 @@ class NotificationOut(ORM):
     sender: str | None = None
 
 
+class ConfirmAccountIn(BaseModel):
+    notification_id: int
+    account_id: int
+
+
 class IgnoredSenderIn(BaseModel):
     sender: str = Field(min_length=1, max_length=80)
 

@@ -660,6 +660,61 @@ def test_an_unknown_account_asks_once_to_set_it_up(client, db, asha):
     assert len(_asks(db, asha)) == 1
 
 
+def test_an_account_without_its_digits_asks_whether_it_is_the_same(client, db, make_user):
+    # The Axis account has no last 4 digits saved: a message naming ••7788 asks whether it is that account
+    u = make_user("ravi", expense=True, upi=True)
+    h = headers(u)
+    axis = client.post("/api/accounts", json={"name": "Axis Bank", "kind": "SAVINGS"}, headers=h).json()
+    other = client.post("/api/accounts", json={"name": "Axis Salary", "kind": "SAVINGS"}, headers=h).json()
+    _settings(client, u)
+    pay = f"INR 1000.00 debited A/c no. XX7788 {DMY}, 10:15:00 UPI/P2A/600000000101/SOME PERSON Not you? SMS BLOCKUPI"
+    _send(client, u, pay)
+    (n,) = _asks(db, u)
+    assert "Is it your “Axis Bank” or “Axis Salary” account?" in n.message and f"same={axis['id']}%2C{other['id']}" in n.link
+    # Yes, it's Axis Bank: the digits are saved there, and the waiting message gets the account
+    r = client.post("/api/autotrack/confirm-account", json={"notification_id": n.id, "account_id": axis["id"]}, headers=h)
+    assert r.status_code == 200 and r.json()["last4"] == "7788" and r.json()["filled"] == 1
+    db.refresh(n)
+    assert n.is_read
+    msg = db.scalar(select(BankMessage).where(BankMessage.user_id == u.id))
+    db.refresh(msg)
+    assert msg.account_id == axis["id"]
+
+
+def test_it_asks_again_only_about_something_new(client, db, make_user):
+    u = make_user("ravi", expense=True, upi=True)
+    client.post("/api/accounts", json={"name": "Axis Bank", "kind": "SAVINGS"}, headers=headers(u))
+    _settings(client, u)
+    pay = f"INR 1000.00 debited A/c no. XX7788 {DMY} UPI/P2A/600000000101/SOME PERSON"
+    _send(client, u, pay, pay.replace("1000.00", "50.00").replace("600000000101", "600000000102"))
+    assert len(_asks(db, u)) == 1  # the same account, unanswered: asked once
+    _send(client, u, pay.replace("XX7788", "XX1111").replace("600000000101", "600000000103"))
+    assert len(_asks(db, u)) == 2  # another account at the same bank: new, so asked
+
+
+def test_confirming_only_takes_the_accounts_asked_about(client, db, make_user):
+    u = make_user("ravi", expense=True, upi=True)
+    h = headers(u)
+    client.post("/api/accounts", json={"name": "Axis Bank", "kind": "SAVINGS"}, headers=h)
+    cash = client.post("/api/accounts", json={"name": "Cash", "kind": "CASH"}, headers=h).json()
+    _settings(client, u)
+    _send(client, u, f"INR 1000.00 debited A/c no. XX7788 {DMY} UPI/P2A/600000000101/SOME PERSON")
+    (n,) = _asks(db, u)
+    r = client.post("/api/autotrack/confirm-account", json={"notification_id": n.id, "account_id": cash["id"]}, headers=h)
+    assert r.status_code == 400
+    other = make_user("sam", expense=True, upi=True)
+    r = client.post("/api/autotrack/confirm-account", json={"notification_id": n.id, "account_id": cash["id"]}, headers=headers(other))
+    assert r.status_code == 404
+
+
+def test_an_account_whose_digits_differ_offers_a_new_one(client, db, asha):
+    # Axis Bank is on file as ••1234: ••9999 is another account, so it offers to set one up (no "is it…" question)
+    _settings(client, asha)
+    _send(client, asha, f"INR 80.00 debited from A/c no. XX9999 on {DMY} UPI/P2M/631234560000/TEA STALL. - Axis Bank")
+    (n,) = _asks(db, asha)
+    assert "none of your accounts matches it" in n.message and "same=" not in n.link
+
+
 def test_a_wallet_top_up_offers_a_wallet_account(client, db, asha):
     _settings(client, asha)
     _send(client, asha, {"sender": "JK-MLKBKT-S", "body": TOPUP, "source": "SMS"})

@@ -361,7 +361,7 @@ In-app notifications (the bell).
 | `SUBSCRIPTION_CHARGED` | the user | A subscription's charge date arrived and the charge was recorded. |
 | `SUBSCRIPTION_ENDED` | the user | A subscription passed its end date and was paused. |
 | `BUDGET_ALERT` | the user | This month's spending reached a budget's alert level, or went over the limit. |
-| `AUTOTRACK_ACCOUNT` | the user | Auto-tracking read a message from a bank, card or wallet that none of their accounts matches (once per sender). Offers to set the account up or to ignore that sender (`autotrack_ignores`). |
+| `AUTOTRACK_ACCOUNT` | the user | Auto-tracking read a message from a bank, card or wallet that none of their accounts matches (once per sender and account digits / wallet). When an account at that bank has no digits on file, asks whether it is that account (`link` carries `same=<ids>`; yes saves the digits on it); otherwise offers to set one up. Either way it can ignore that sender (`autotrack_ignores`). |
 | `SPLIT` | the other app-user members of a split group (plus anyone removed or paid); never guests | A group, member, bill or payment changed. Starts with `[group name] who:`. |
 | `INFO` | the user | e.g. the account was approved. |
 

@@ -21,7 +21,7 @@ from ..models import MSG_BILL, MSG_FAILED, MSG_PENDING, STATUS_APPROVED, AutoTra
 from ..ratelimit import RateLimiter
 from ..schemas import (
     AutoTrackSettingsIn, AutoTrackSettingsOut, BankAcceptIn, BankBulkIn, BankBatchOut, BankMessageIn, BankMessageOut, BankMessagesIn,
-    DeviceTokenOut, IgnoredSenderIn, IgnoredSenderOut,
+    ConfirmAccountIn, DeviceTokenOut, IgnoredSenderIn, IgnoredSenderOut,
 )
 from ..services import autotrack as svc
 from ..timeutil import today_local
@@ -199,6 +199,14 @@ def dismiss_message(message_id: int, user: User = Depends(get_current_user), db:
     svc.dismiss(msg)
     db.commit()
     return msg
+
+
+@router.post("/confirm-account")
+def confirm_account(data: ConfirmAccountIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """ "Is it your … account?" answered yes: the message's last digits are saved on that account."""
+    account, filled = svc.confirm_account(db, user, data.notification_id, data.account_id)
+    db.commit()
+    return {"account": account.name, "last4": account.last4, "card_last4": account.card_last4, "filled": filled}
 
 
 @router.get("/ignored", response_model=list[IgnoredSenderOut])
