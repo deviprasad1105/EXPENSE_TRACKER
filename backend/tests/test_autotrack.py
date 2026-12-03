@@ -688,3 +688,33 @@ def test_ignoring_needs_your_own_entry(client, make_user, asha):
     other = make_user("ravi", expense=True, upi=True)
     row = client.post("/api/autotrack/ignored", json={"sender": "AX-AXISBK"}, headers=headers(asha)).json()
     assert client.delete(f"/api/autotrack/ignored/{row['id']}", headers=headers(other)).status_code == 404
+
+
+# ---------- the private forwarding link (iPhone Shortcut, SMS-forwarding apps) ----------
+def test_the_forwarding_link_feeds_auto_tracking_when_it_is_on(client, db, asha):
+    _settings(client, asha)
+    hook = client.post("/api/upi/token", headers=headers(asha)).json()["hook_path"]
+    r = client.post(hook, json={"text": UPI, "sender": "AX-AXISBK"}).json()
+    assert (r["via"], r["status"], r["direction"]) == ("auto-tracking", "PENDING", "DEBIT")
+    msg = db.scalar(select(BankMessage).where(BankMessage.user_id == asha.id))
+    assert (msg.sender, msg.account_id, msg.name) == ("AX-AXISBK", asha.ids["Axis Bank"], "SWIGGY LIMITED")
+    assert _bell(db, asha)[-1].startswith("Auto-tracked: ₹250.00 spent")
+    # The same message again (two automations both fired): not saved twice
+    client.post(hook, json={"text": UPI, "sender": "AX-AXISBK"})
+    assert len(db.scalars(select(BankMessage).where(BankMessage.user_id == asha.id)).all()) == 1
+
+
+def test_the_forwarding_link_reads_any_bank_message_without_a_sender(client, db, asha):
+    _settings(client, asha, mode="AUTO")
+    hook = client.post("/api/upi/token", headers=headers(asha)).json()["hook_path"]
+    card = f"INR 1,200.00 spent on HSBC credit Card XX4321 on {DAY:%d-%b-%y} at AMAZON. Avl Lmt: INR 50,000.00"
+    r = client.post(hook, content=card, headers={"Content-Type": "text/plain"}).json()
+    assert (r["via"], r["status"]) == ("auto-tracking", "CREATED")
+    assert db.scalar(select(Expense).where(Expense.user_id == asha.id)).account_id == asha.ids["HSBC credit Card"]
+
+
+def test_with_auto_tracking_off_the_link_stays_the_upi_tracker(client, db, asha):
+    _settings(client, asha, enabled=False)
+    hook = client.post("/api/upi/token", headers=headers(asha)).json()["hook_path"]
+    r = client.post(hook, json={"text": UPI}).json()
+    assert "via" not in r and not db.scalars(select(BankMessage)).all()

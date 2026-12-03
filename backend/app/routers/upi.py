@@ -20,6 +20,8 @@ from ..ratelimit import RateLimiter
 from ..schemas import (
     UpiActivityOut, UpiDay, UpiEventOut, UpiIdIn, UpiIdOut, UpiMessageIn, UpiSettingsIn, UpiSettingsOut, UpiTokenOut,
 )
+from ..deps import FEATURE_UPI, has_feature
+from ..services import autotrack
 from ..services import upi as svc
 from ..timeutil import today_local
 
@@ -164,27 +166,40 @@ def delete_event(event_id: int, user: User = Depends(get_current_user), db: Sess
     db.commit()
 
 
-async def _message_text(request: Request) -> str:
-    """The message from whatever the forwarding app sends: JSON ({"text"|"message"|"body"|"msg"|"sms": …}), a form, or plain text."""
+_TEXT_KEYS = ("text", "message", "body", "msg", "sms", "content")
+_SENDER_KEYS = ("sender", "from", "address", "phone")
+
+
+def _pick(data, keys) -> str | None:
+    for k in keys:
+        if isinstance(data.get(k), str) and data[k].strip():
+            return data[k]
+    return None
+
+
+async def _message_parts(request: Request) -> tuple[str, str | None]:
+    """The message (and its sender, when sent) from whatever the forwarding app sends: JSON ({"text"|"message"|"body"|
+    "msg"|"sms": …, "sender": …}), a form, or plain text."""
     raw = (await request.body())[:8000].decode("utf-8", errors="replace")
     ctype = request.headers.get("content-type", "")
     if "json" in ctype or raw.lstrip().startswith("{"):
         try:
             data = json.loads(raw)
         except ValueError:
-            return raw
+            return raw, None
         if isinstance(data, dict):
-            for k in ("text", "message", "body", "msg", "sms", "content"):
-                if isinstance(data.get(k), str):
-                    return data[k]
-            return " ".join(str(v) for v in data.values() if isinstance(v, str))
-        return str(data)
+            sender = _pick(data, _SENDER_KEYS)
+            text = _pick(data, _TEXT_KEYS)
+            if text is None:
+                text = " ".join(str(v) for k, v in data.items() if isinstance(v, str) and k not in _SENDER_KEYS)
+            return text, sender
+        return str(data), None
     if "form" in ctype:
         form = await request.form()
-        for k in ("text", "message", "body", "msg", "sms", "content"):
-            if form.get(k):
-                return str(form.get(k))
-    return raw
+        text = next((str(form.get(k)) for k in _TEXT_KEYS if form.get(k)), None)
+        if text is not None:
+            return text, next((str(form.get(k)) for k in _SENDER_KEYS if form.get(k)), None)
+    return raw, None
 
 
 @hook_router.post("/hook/{token}")
@@ -195,9 +210,19 @@ async def hook(token: str, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown link")
     if not hook_limiter.hit(f"user:{user.id}"):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many messages; try again in a minute")
-    text = (await _message_text(request)).strip()[:2000]
+    text, sender = await _message_parts(request)
+    text = text.strip()[:2000]
     if not text:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Send the message text")
+    if user.autotrack_enabled and has_feature(user, FEATURE_UPI):
+        # Auto-tracking is on (an iPhone Shortcut, an SMS-forwarding app): every kind of bank message, the review
+        # list, the bell, possible duplicates, and the same rules as the Android app
+        msg, new = autotrack.record_message(db, user, sender and sender.strip()[:80], text, None, "SMS")
+        if new:
+            autotrack.announce(db, user, [msg])
+        db.commit()
+        return {"status": msg.status, "reason": msg.reason, "amount": msg.amount and float(msg.amount),
+                "direction": msg.direction, "via": "auto-tracking"}
     ev = svc.record_message(db, user, text)
     db.commit()
     return {"status": ev.status, "reason": ev.reason, "amount": ev.amount and float(ev.amount), "direction": ev.direction}

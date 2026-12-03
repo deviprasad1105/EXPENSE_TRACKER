@@ -140,6 +140,12 @@ export default function UpiTracker() {
                 On this phone already? <a href={IPHONE_GUIDE} target="_blank" rel="noreferrer">Open the guide (PDF)</a>. Needs iOS 17 or later and SMS
                 alerts from your bank. On Android, use any SMS-forwarding app with the same link.
               </p>
+              <p className="hint">
+                <b>Every bank message, not only UPI:</b> turn on <Link to="/auto-tracking">Auto-tracking</Link>. The same link then reads card
+                spends, bank transfers, ATM withdrawals, wallet top-ups and money received from all your accounts, lists what needs checking, and
+                tells you in the bell. In the automation, also add a field <code>sender</code> = <b>Shortcut Input → Sender</b>, so each bank is
+                recognised.
+              </p>
             </div>
           </div>
         </details>
