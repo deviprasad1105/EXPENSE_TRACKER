@@ -115,8 +115,8 @@ export default function UpiTracker() {
       {settings && (
         <details className="card upi-setup" open={!settings.has_token}>
           <summary>
-            <h3>Record payments automatically on iPhone</h3>
-            <span className="hint">Setup guide · about 3 minutes</span>
+            <h3>Record every bank payment automatically on iPhone</h3>
+            <span className="hint">Setup guide · about 10 minutes</span>
           </summary>
           <div className="upi-setup-body">
             <a href={IPHONE_GUIDE} target="_blank" rel="noreferrer" className="upi-qr" title="Open the iPhone setup guide">
@@ -124,27 +124,23 @@ export default function UpiTracker() {
             </a>
             <div>
               <p>
-                <b>Scan this with your iPhone camera</b> to open the step-by-step guide. It sets up a Shortcuts automation that sends each bank UPI SMS
-                to Expense Tracker, so payments are recorded without you doing anything.
+                <b>Scan this with your iPhone camera</b> to open the step-by-step guide. It sets up Shortcuts automations that send each bank SMS
+                (UPI, cards, transfers, ATM, money received) to Expense Tracker, so payments are recorded without you doing anything.
               </p>
               <ol className="upi-setup-steps">
                 <li>
-                  In <Link to="/settings#upi">Settings → UPI tracker</Link>, add your UPI ID, switch tracking on, then tap <b>Make link</b> and copy it.
+                  Turn on <Link to="/auto-tracking">Auto-tracking</Link>. In <Link to="/settings#upi">Settings → UPI tracker</Link>, tap <b>Make link</b>{' '}
+                  and copy it.
                 </li>
                 <li>
-                  On the iPhone, open <b>Shortcuts → Automation → New → Message</b>, and follow the guide to send matching messages to your link.
+                  On the iPhone, open <b>Shortcuts → Automation → + → Message</b>. Make three automations, <b>Message contains INR</b>, <b>Rs</b> and{' '}
+                  <b>₹</b>, each sending the message to your link (the guide shows each tap).
                 </li>
-                <li>Make a small UPI payment. It appears below as <b>Recorded</b>.</li>
+                <li>Make a small payment. It appears in <b>Auto-tracking → To review</b>, and the bell tells you.</li>
               </ol>
               <p className="hint">
                 On this phone already? <a href={IPHONE_GUIDE} target="_blank" rel="noreferrer">Open the guide (PDF)</a>. Needs iOS 17 or later and SMS
                 alerts from your bank. On Android, use any SMS-forwarding app with the same link.
-              </p>
-              <p className="hint">
-                <b>Every bank message, not only UPI:</b> turn on <Link to="/auto-tracking">Auto-tracking</Link>. The same link then reads card
-                spends, bank transfers, ATM withdrawals, wallet top-ups and money received from all your accounts, lists what needs checking, and
-                tells you in the bell. In the automation, also add a field <code>sender</code> = <b>Shortcut Input → Sender</b>, so each bank is
-                recognised.
               </p>
             </div>
           </div>
