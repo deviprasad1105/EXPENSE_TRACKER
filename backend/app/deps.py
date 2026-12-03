@@ -38,7 +38,7 @@ def get_current_user(response: Response, token: str = Depends(oauth2_scheme), db
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, ORG_LOCKED_MESSAGE, headers={"WWW-Authenticate": "Bearer"})
     # Sliding session: a token in use gets a fresh expiry (at most once every JWT_RENEW_AFTER_MINUTES)
     if time.time() - decoded[2] >= settings.jwt_renew_after_minutes * 60:
-        response.headers[NEW_TOKEN_HEADER] = create_access_token(user.id, user.token_version)
+        response.headers[NEW_TOKEN_HEADER] = create_access_token(user.id, user.token_version, app=decoded[3])
     return user
 
 

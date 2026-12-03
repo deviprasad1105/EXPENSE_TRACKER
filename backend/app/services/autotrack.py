@@ -13,6 +13,7 @@ every part is known and nothing suggests it is already recorded; anything uncert
 """
 
 import hashlib
+from urllib.parse import urlencode
 import re
 import secrets
 from datetime import date, datetime, timedelta
@@ -24,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from ..accounting.engine import get_books, is_locked
 from ..models import (
-    MSG_BILL, MSG_CREATED, MSG_DISMISSED, MSG_DUPLICATE, MSG_FAILED, MSG_IGNORED, MSG_PENDING, UPI_CREATED, Account,
+    MSG_BILL, MSG_CREATED, AutoTrackIgnore, MSG_DISMISSED, MSG_DUPLICATE, MSG_FAILED, MSG_IGNORED, MSG_PENDING, UPI_CREATED, Account,
     AccountTransfer, BankMessage, Expense, Fund, Notification, UpiEvent, User,
 )
 from ..timeutil import now_local, today_local
@@ -163,6 +164,34 @@ def _duplicate_of(db: Session, user: User, parsed: ParsedBank, received: datetim
     return None
 
 
+# How far apart (in days) two messages about the same amount may be and still look like one payment told twice
+TWIN_DAYS = 1
+
+
+def _twin_of(db: Session, user: User, msg: BankMessage, parsed: ParsedBank) -> BankMessage | None:
+    """Another message (recorded or waiting) for the same amount, the same way, a day or so apart: often one payment
+    told twice (the bank's SMS and PhonePe's, say) arriving too far apart to be sure. The user decides."""
+    rows = db.scalars(select(BankMessage).where(
+        BankMessage.user_id == user.id, BankMessage.status.in_((MSG_CREATED, MSG_PENDING)),
+        BankMessage.amount == parsed.amount, BankMessage.direction == parsed.direction,
+        BankMessage.txn_date.between(parsed.txn_date - timedelta(days=TWIN_DAYS), parsed.txn_date + timedelta(days=TWIN_DAYS)),
+    ).order_by(BankMessage.status, BankMessage.id.desc())).all()
+    for other in rows:
+        # Both name their account and they differ: two payments
+        if other is not msg and not (other.last4 and parsed.last4 and other.last4 != parsed.last4):
+            return other
+    return None
+
+
+def _twin_reason(other: BankMessage) -> str:
+    where = other.sender or other.source.lower()
+    if other.status == MSG_CREATED:
+        return (f"{_one_line(other)} on {other.txn_date:%d %b} was already recorded from another message ({where}): "
+                "this may be the same payment. Record it only if it is a separate one.")
+    return (f"{_one_line(other)} on {other.txn_date:%d %b} is also waiting, from another message ({where}): "
+            "they may be the same payment. Record only one, unless they are separate payments.")
+
+
 def _card_bill_pair(db: Session, user: User, parsed: ParsedBank) -> BankMessage | None:
     """The other side of a card bill payment: the bank's debit for a card's 'payment received', or the reverse."""
     other_dir = DEBIT if parsed.direction == CREDIT else CREDIT
@@ -191,10 +220,18 @@ def _suggest(db: Session, user: User, msg: BankMessage, parsed: ParsedBank, acco
             msg.to_account_id = own.id if own else None
         msg.name = f"Card bill{' – ' + parsed.card_name if parsed.card_name else ''}"[:100]
         return
-    if own is None and parsed.channel == CH_UPI and not parsed.last4 and not parsed.is_credit_card:
-        # UPI apps often don't say which account paid: with only one bank account, it's that one
+    if own is None and (parsed.channel == CH_UPI or parsed.wallet_topup) and not parsed.last4 and not parsed.is_credit_card:
+        # UPI apps and wallets don't say which account paid: with only one bank account, it's that one
         banks = [a for a in accounts if a.is_active and a.kind in BANK_KINDS]
         own = banks[0] if len(banks) == 1 else None
+    if parsed.wallet_topup and parsed.party:
+        # A top-up of a wallet the user keeps as an account: money moved from the bank to it
+        key = parsed.party.lower()
+        wallet = next((a for a in accounts if a.is_active and a.kind == "WALLET" and (key in a.name.lower() or a.name.lower() in key)), None)
+        if wallet:
+            msg.suggestion, msg.account_id, msg.to_account_id = SUG_TRANSFER, own and own.id, wallet.id
+            msg.name = f"{parsed.party} top-up"[:100]
+            return
     if parsed.channel == CH_ATM:
         cash = [a for a in accounts if a.is_active and a.kind == "CASH"]
         if len(cash) == 1:
@@ -221,6 +258,84 @@ def _missing(msg: BankMessage) -> str | None:
     return None
 
 
+# ---------- senders the user chose to ignore ----------
+_SENDER_CODE = re.compile(r"^(?:[A-Z]{2}-)?([A-Z0-9]{3,9})(?:-[A-Z])?$")
+
+
+def sender_key(sender: str | None) -> str | None:
+    """The sender without its operator prefix and type suffix ("JK-MLKBKT-S", "VM-MLKBKT" -> "MLKBKT")."""
+    s = " ".join((sender or "").split()).upper()
+    m = _SENDER_CODE.match(s)
+    return (m.group(1) if m else s)[:40] or None
+
+
+def is_ignored(db: Session, user_id: int, sender: str | None) -> bool:
+    key = sender_key(sender)
+    return bool(key) and db.scalar(select(AutoTrackIgnore.id).where(
+        AutoTrackIgnore.user_id == user_id, AutoTrackIgnore.sender_key == key).limit(1)) is not None
+
+
+def ignore_sender(db: Session, user: User, sender: str) -> AutoTrackIgnore:
+    key = sender_key(sender)
+    if not key:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Which sender?")
+    row = db.scalar(select(AutoTrackIgnore).where(AutoTrackIgnore.user_id == user.id, AutoTrackIgnore.sender_key == key))
+    if not row:
+        row = AutoTrackIgnore(user_id=user.id, sender_key=key, sender=sender.strip()[:80])
+        db.add(row)
+        # Its "set up an account?" questions are answered
+        for n in db.scalars(select(Notification).where(Notification.user_id == user.id, Notification.kind == ACCOUNT_KIND,
+                                                       Notification.is_read.is_(False))):
+            if sender_key(n.sender) == key:
+                n.is_read = True
+        db.flush()
+    return row
+
+
+# ---------- "set up this account?" ----------
+ACCOUNT_KIND = "AUTOTRACK_ACCOUNT"
+
+
+def _offer_account(db: Session, user: User, msg: BankMessage, parsed: ParsedBank, accounts: list[Account]) -> None:
+    """A message about a bank account, card or wallet that none of the user's accounts is: ask (once per sender)
+    whether to set it up, or to ignore that sender's messages from now on."""
+    if parsed.channel == CH_CARD_BILL or not msg.sender:
+        return
+    active = [a for a in accounts if a.is_active]
+    if parsed.wallet_topup:
+        name = parsed.party
+        if not name or name == "Wallet top-up":
+            return
+        if any(a.kind == "WALLET" and (name.lower() in a.name.lower() or a.name.lower() in name.lower()) for a in active):
+            return
+        kind, bank, last4 = "WALLET", None, None
+        text = (f"A {name} wallet top-up ({rupees(parsed.amount)}) was read from your messages. Set up {name} as a wallet "
+                "account to follow its balance (top-ups then move money into it), or ignore these messages from now on.")
+    else:
+        if not (parsed.last4 or parsed.bank):
+            return
+        if parsed.last4 and any(_digits_match(a, parsed.last4) for a in active):
+            return
+        bank_words = _words(parsed.bank)
+        if not parsed.last4 and bank_words and any(bank_words <= _words(f"{a.name} {a.bank or ''}") for a in active):
+            return
+        name, bank, last4 = parsed.bank or "Bank account", parsed.bank, parsed.last4
+        kind = CARD_KIND if parsed.is_credit_card else "SAVINGS"
+        which = parsed.bank or "a bank"
+        if last4:
+            which += f" {'card' if parsed.is_credit_card else 'a/c'} ••{last4}"
+        text = (f"A payment message from {which} ({rupees(parsed.amount)}) was read, but none of your accounts matches "
+                "it. Set up this account (or add these last digits to the one you have), or ignore these messages "
+                "from now on.")
+    key = sender_key(msg.sender)
+    asked = db.scalars(select(Notification.sender).where(Notification.user_id == user.id, Notification.kind == ACCOUNT_KIND))
+    if any(sender_key(s) == key for s in asked):
+        return
+    params = {k: v for k, v in {"add": kind, "name": name, "bank": bank, "last4": last4}.items() if v}
+    link = "/settings?" + urlencode(params) + "#accounts"
+    db.add(Notification(user_id=user.id, kind=ACCOUNT_KIND, message=text[:500], link=link[:300], sender=msg.sender[:80]))
+
+
 def record_message(db: Session, user: User, sender: str | None, body: str, received_at: datetime | None,
                    source: str) -> tuple[BankMessage, bool]:
     """Save one message and act on it (the caller commits). Returns (message, is_new): a message already received
@@ -236,6 +351,10 @@ def record_message(db: Session, user: User, sender: str | None, body: str, recei
     db.add(msg)
     if not user.autotrack_enabled:
         msg.reason = "Auto-tracking is turned off"
+        db.flush()
+        return msg, True
+    if is_ignored(db, user.id, sender):
+        msg.reason = f"You chose to ignore messages from {sender}"
         db.flush()
         return msg, True
     try:
@@ -268,6 +387,7 @@ def record_message(db: Session, user: User, sender: str | None, body: str, recei
         return msg, True
 
     _suggest(db, user, msg, parsed, accounts)
+    _offer_account(db, user, msg, parsed, accounts)
     if parsed.channel == CH_CARD_BILL:
         pair = _card_bill_pair(db, user, parsed)
         if pair:
@@ -281,7 +401,14 @@ def record_message(db: Session, user: User, sender: str | None, body: str, recei
             return msg, True
 
     msg.status = MSG_PENDING
-    msg.reason = _missing(msg) or _possible_existing(db, user.id, parsed, msg.suggestion)
+    twin = _twin_of(db, user, msg, parsed)
+    if twin:
+        # Not recorded on its own, even in automatic mode: the user confirms it is a separate payment
+        msg.reason = _twin_reason(twin)
+        if twin.status == MSG_PENDING and not (twin.reason and "may be the same" in twin.reason):
+            twin.reason = _twin_reason(msg)
+    else:
+        msg.reason = _missing(msg) or _possible_existing(db, user.id, parsed, msg.suggestion)
     if not msg.reason and user.autotrack_mode == MODE_AUTO:
         try:
             create_record(db, user, msg)
@@ -453,6 +580,10 @@ def _one_line(msg: BankMessage) -> str:
     return f"{rupees(msg.amount)} {what}" + (f" · {msg.name}" if msg.name else "")
 
 
+def _maybe_same(msg: BankMessage) -> bool:
+    return bool(msg.reason and "may be the same" in msg.reason)
+
+
 def announce(db: Session, user: User, messages: list[BankMessage]) -> None:
     """One bell notification for what the phone just sent: what was recorded, and what waits to be checked (those
     don't count until added). Bills have their own notification."""
@@ -464,6 +595,8 @@ def announce(db: Session, user: User, messages: list[BankMessage]) -> None:
         m = (recorded or waiting)[0]
         if recorded:
             text = f"Auto-tracked: {_one_line(m)}, recorded" + (f" under {m.category}" if m.category and m.suggestion != SUG_TRANSFER else "") + "."
+        elif _maybe_same(m):
+            text = f"Auto-tracked: {_one_line(m)}. It may already be recorded: {m.reason}"
         else:
             text = f"Auto-tracked: {_one_line(m)}. Waiting for you to check it; it isn't counted until you add it."
     else:
@@ -473,6 +606,9 @@ def announce(db: Session, user: User, messages: list[BankMessage]) -> None:
             parts.append(f"recorded {len(recorded)} ({shown})")
         if waiting:
             parts.append(f"{len(waiting)} {'is' if len(waiting) == 1 else 'are'} waiting for you to check")
+        same = sum(1 for m in waiting if _maybe_same(m))
+        if same:
+            parts.append(f"{same} may already be recorded (the same amount from another message): check before adding")
         text = "Auto-tracked: " + "; ".join(parts) + "."
     db.add(Notification(user_id=user.id, kind=NOTIFY_KIND, message=text[:500]))
 
@@ -601,7 +737,7 @@ def dismiss(msg: BankMessage) -> None:
 
 def ready_to_accept(msg: BankMessage) -> bool:
     """Accept-all takes only complete suggestions that don't look like something already recorded."""
-    return msg.status == MSG_PENDING and _missing(msg) is None and not (msg.reason and "may be the same" in msg.reason)
+    return msg.status == MSG_PENDING and _missing(msg) is None and not _maybe_same(msg)
 
 
 __all__ = [

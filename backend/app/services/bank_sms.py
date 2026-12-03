@@ -121,6 +121,12 @@ _INTEREST = re.compile(r"\b(interest|int\.?\s+pd|int\s+credit)\b", re.I)
 _REFUND = re.compile(r"\b(refund(?:ed)?|reversed|reversal|cashback)\b", re.I)
 # "Your Pay Later bill of Rs 11030 will be debited on 5th": a bill only with "will be debited" (an app's
 # "Pay your bill of ₹540 now" is an ad)
+# A wallet top-up ("your Milkbasket top-up was successful! Your account has been credited with Rs. 4000", "Rs 500
+# added to your Paytm wallet"): the wallet was credited, so the user's money went out (to the wallet)
+_TOPUP = re.compile(r"\b(?:top[\s-]?up|wallet\s+(?:load(?:ed)?|recharged?)|(?:added|loaded)\s+(?:to|in(?:to)?)\s+(?:your\s+)?"
+                    r"(?:[\w&.-]+\s+){0,2}wallet|recharged?\s+(?:your\s+)?(?:[\w&.-]+\s+){0,2}wallet)\b", re.I)
+_TOPUP_BRAND = re.compile(r"\byour\s+([A-Za-z][\w&.-]{1,30}(?:\s+[A-Za-z][\w&.-]{1,30})?)\s+(?:wallet\b|top[\s-]?up|recharge)", re.I)
+_LOAN = re.compile(r"\bloan\b", re.I)
 _BILL_OF = re.compile(r"\bbill\s+of\s+(?:rs\.?|inr|₹)", re.I)
 _BILL = re.compile(r"\b(statement|total\s+(?:amt\.?|amount)?\s*due|min(?:imum)?\.?\s*(?:amt\.?|amount)?\s*due|amount\s+due|bill\s+(?:is\s+)?(?:generated|due)|due\s+(?:date|on|by)|payment\s+due|pay\s+by)\b", re.I)
 
@@ -169,6 +175,8 @@ class ParsedBank:
     is_credit_card: bool = False
     # The card a bill payment went to, as the bank names it ("Metal One")
     card_name: str | None = None
+    # Money put into a wallet (Milkbasket, Paytm, FASTag): paid from the user's bank, though the wallet says "credited"
+    wallet_topup: bool = False
     tags: list[str] = field(default_factory=list)
 
     @property
@@ -388,6 +396,9 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
     direction = DEBIT if debit and (not credit or debit.start() < credit.start()) else CREDIT
     if _CARD_PAYMENT_RECEIVED.search(flat):
         direction = CREDIT
+    topup = direction == CREDIT and bool(_TOPUP.search(flat)) and not _REFUND.search(flat) and not _LOAN.search(flat)
+    if topup:
+        direction = DEBIT
     amount = _txn_amount(flat)
     if amount is None:
         raise Unreadable("Couldn't find the amount")
@@ -416,6 +427,13 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
     ref = _REF.search(flat)
     ref = ref.group(1) if ref and re.search(r"\d", ref.group(1)) else (re.search(r"\b(\d{12})\b", flat) or [None, None])[1]
     bal = _BALANCE.search(flat)
+    if topup:
+        brand = _TOPUP_BRAND.search(flat)
+        return ParsedBank(
+            kind=KIND_TXN, amount=amount, direction=DEBIT, channel=channel, bank=None, last4=None,
+            party=_clean_party(brand.group(1)) if brand else "Wallet top-up", ref=ref,
+            txn_date=_date_near(parse_date(flat), received), wallet_topup=True,
+        )
     return ParsedBank(
         kind=KIND_TXN, amount=amount, direction=direction, channel=channel, bank=bank,
         last4=_digits(last4),
@@ -460,7 +478,7 @@ def _card_name(flat: str) -> str | None:
 
 # ---------- a first category from the merchant's name (aliases the user makes take over) ----------
 _CATEGORY_WORDS = [
-    ("Food", r"swiggy|zomato|eatsure|domino|pizza|mcdonald|kfc|burger|cafe|restaurant|starbucks|chaayos|haldiram|bakery|dunzo|blinkit|zepto|instamart|bigbasket|grofers|dmart|avenue\s*supermarts"),
+    ("Food", r"swiggy|zomato|eatsure|domino|pizza|mcdonald|kfc|burger|cafe|restaurant|starbucks|chaayos|haldiram|bakery|dunzo|blinkit|zepto|instamart|bigbasket|milkbasket|grofers|dmart|avenue\s*supermarts"),
     ("Travel", r"uber|ola\b|rapido|irctc|makemytrip|goibibo|redbus|indigo|air\s*india|vistara|akasa|metro|cleartrip|ixigo|yatra"),
     ("Fuel", r"petrol|fuel|hpcl|bpcl|iocl|indian\s*oil|bharat\s*petroleum|hindustan\s*petroleum|shell|nayara"),
     ("Shopping", r"amazon|flipkart|myntra|ajio|meesho|nykaa|tata\s*cliq|croma|reliance\s*digital|decathlon|ikea|lifestyle|westside|zudio"),

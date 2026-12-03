@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     # A session ends after this long without use (30 days). While it is used, the server sends a renewed token
     # (X-New-Token header) at most once every JWT_RENEW_AFTER_MINUTES, so someone using the app stays signed in.
     jwt_expire_minutes: int = 43200
+    # Signed in on the phone app (Android or iPhone): like other phone apps, it stays signed in until Logout, a
+    # password change or "log out everywhere"; only a year without opening it ends the session
+    jwt_app_expire_minutes: int = 525600
     jwt_renew_after_minutes: int = 60
 
     admin_username: str = "admin"

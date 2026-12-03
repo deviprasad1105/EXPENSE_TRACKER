@@ -18,21 +18,31 @@ def verify_password(password: str, password_hash: str | None) -> bool:
     return bcrypt.checkpw(password.encode(), (password_hash or _DUMMY_HASH).encode()) and password_hash is not None
 
 
-def create_access_token(user_id: int, token_version: int = 0) -> str:
+def is_app_request(request) -> bool:
+    """Whether a request came from the phone app, which says so in X-Client ("android-app/1.11", "ios-app/1.11")."""
+    client = (request.headers.get("x-client") or "") if request is not None else ""
+    return client.startswith(("android-app/", "ios-app/"))
+
+
+def create_access_token(user_id: int, token_version: int = 0, app: bool = False) -> str:
+    """A session token. One for the phone app lasts much longer (JWT_APP_EXPIRE_MINUTES), like other phone apps."""
     now = datetime.now(timezone.utc)
-    payload = {"sub": str(user_id), "ver": token_version, "iat": now, "exp": now + timedelta(minutes=settings.jwt_expire_minutes)}
+    minutes = settings.jwt_app_expire_minutes if app else settings.jwt_expire_minutes
+    payload = {"sub": str(user_id), "ver": token_version, "iat": now, "exp": now + timedelta(minutes=minutes)}
+    if app:
+        payload["app"] = 1
     return jwt.encode(payload, settings.jwt_secret, algorithm=ALGORITHM)
 
 
-def decode_access_token(token: str) -> tuple[int, int, int] | None:
-    """(user id, token version, issued at as a Unix time) of a valid token. A token whose version no longer matches
-    the user's is revoked."""
+def decode_access_token(token: str) -> tuple[int, int, int, bool] | None:
+    """(user id, token version, issued at as a Unix time, whether it is a phone-app session) of a valid token. A
+    token whose version no longer matches the user's is revoked."""
     try:
         payload = jwt.decode(token, settings.jwt_secret, algorithms=[ALGORITHM])
         # A sign-in ticket (two-step code, new password after a temporary one) is never a session
         if payload.get("typ"):
             return None
-        return int(payload["sub"]), int(payload.get("ver", 0)), int(payload.get("iat", 0))
+        return int(payload["sub"]), int(payload.get("ver", 0)), int(payload.get("iat", 0)), bool(payload.get("app"))
     except (jwt.PyJWTError, KeyError, ValueError):
         return None
 

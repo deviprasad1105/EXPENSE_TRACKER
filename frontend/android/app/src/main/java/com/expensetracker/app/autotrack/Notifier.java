@@ -104,6 +104,8 @@ public final class Notifier {
             String cat = r.optString("category", "");
             return "Recorded" + (cat.isEmpty() || "null".equals(cat) ? "" : " under " + cat) + ". Tap to change.";
         }
+        String reason = r.optString("reason", "");
+        if (reason.contains("may be the same")) return "May already be recorded: " + reason + " Tap to check.";
         return "Tap to review and record it.";
     }
 

@@ -95,6 +95,9 @@ def update_fund(fund_id: int, data: FundUpdate, viewer: User = Depends(get_curre
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Fund entry not found")
     target = resolve_target(db, viewer, fund.user_id, write=True)
     changes = data.model_dump(exclude_unset=True)
+    if "account_id" in changes:
+        # Moved to another account (or none); it must be one of the owner's accounts
+        changes["account_id"] = resolve_account(db, fund.user_id, changes["account_id"]) if changes["account_id"] else None
     if changes.get("source") and changes["source"] != fund.source:
         if fund.alias_id is None:
             fund.payee_key = payee_key(fund.raw_name or changes["source"])
@@ -102,7 +105,7 @@ def update_fund(fund_id: int, data: FundUpdate, viewer: User = Depends(get_curre
             # Renamed by hand: it no longer follows the alias (raw_name keeps the original description)
             fund.alias_id = None
     for key, value in changes.items():
-        if value is not None or key == "note":
+        if value is not None or key in ("note", "account_id"):
             setattr(fund, key, value.strip() if isinstance(value, str) and key != "note" else value)
     db.commit()
     return _to_out(fund, target)

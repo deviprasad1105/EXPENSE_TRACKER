@@ -40,7 +40,7 @@ from ..schemas import (
     VerifyEmailIn,
 )
 from ..security import (
-    EMAIL_CODE_TICKET, MFA_TICKET, NEW_PASSWORD_TICKET, create_access_token, create_ticket, decode_ticket, hash_password, verify_password,
+    EMAIL_CODE_TICKET, MFA_TICKET, NEW_PASSWORD_TICKET, create_access_token, create_ticket, decode_ticket, hash_password, is_app_request, verify_password,
 )
 from ..services import mfa, otp
 from ..services import security_policy as policy
@@ -211,7 +211,7 @@ def _signed_in(db: Session, user: User, request: Request | None, how: str = "Pas
     user.passcode_failures = 0
     policy.record_login(db, user, request, ok=True, detail=how)
     db.commit()
-    return LoginOut(access_token=create_access_token(user.id, user.token_version))
+    return LoginOut(access_token=create_access_token(user.id, user.token_version, app=is_app_request(request)))
 
 
 def _active_temp_password(db: Session, user: User) -> PasswordReset | None:
@@ -414,11 +414,11 @@ def _record_failed_login(db: Session, user: User, request: Request, detail: str)
 
 
 @router.post("/logout-all", response_model=TokenOut)
-def logout_everywhere(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def logout_everywhere(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Revoke every token of the caller (all devices). Returns a fresh token for the current device."""
     user.token_version += 1
     db.commit()
-    return TokenOut(access_token=create_access_token(user.id, user.token_version))
+    return TokenOut(access_token=create_access_token(user.id, user.token_version, app=is_app_request(request)))
 
 
 @router.get("/me", response_model=UserOut)

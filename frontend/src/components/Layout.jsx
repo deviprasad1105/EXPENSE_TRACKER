@@ -56,7 +56,6 @@ const ACCESS = {
   ORG: { label: 'Your organisation · view only', cls: 'warn' },
 }
 const ROLE_LABEL = { ADMIN: 'Administrator', ORG_ADMIN: 'Organisation admin', USER: 'User' }
-const REMIND_AFTER_HOUR = 18
 // At this width and below (tablets, phones) the sidebar is a drawer opened from the top bar
 const DRAWER_QUERY = '(max-width: 1024px)'
 
@@ -227,14 +226,6 @@ export default function Layout() {
         setPendingAdmin((pu?.data.length || 0) + (pr?.data.length || 0))
         const missing = !!d && !d.data.has_entries
         setTodayMissing(missing)
-        const key = `reminded-${todayISO()}`
-        if (missing && new Date().getHours() >= REMIND_AFTER_HOUR && !localStorage.getItem(key) && 'Notification' in window) {
-          if (Notification.permission === 'default') await Notification.requestPermission()
-          if (Notification.permission === 'granted') {
-            new Notification('Expense Tracker', { body: "You haven't added today's expenses yet." })
-            localStorage.setItem(key, '1')
-          }
-        }
       } catch {
         /* ignore polling errors */
       }
