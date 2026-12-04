@@ -111,3 +111,20 @@ def test_overview_brings_forward_what_was_left_last_month(client, make_user):
     assert nov["month_balance"] == {"brought_forward": 3500, "received": 3000, "spent": 700, "closing": 5800}
     dec = client.get("/api/dashboard", params={"start": "2026-12-01", "end": "2026-12-31"}, headers=h).json()
     assert dec["month_balance"]["brought_forward"] == 5800
+
+
+def test_money_in_an_investment_is_not_brought_forward(client, make_user):
+    u = make_user("ravi", expense=True)
+    h = headers(u)
+    bank = client.post("/api/accounts", json={"name": "Bank", "kind": "SAVINGS", "opening_balance": 10000}, headers=h).json()
+    mf = client.post("/api/accounts", json={"name": "Mutual funds", "kind": "INVESTMENT", "opening_balance": 50000},
+                     headers=h).json()
+    # 4000 invested in October, 1000 of it sold back in November
+    r = client.post("/api/accounts/transfers", json={"from_account_id": bank["id"], "to_account_id": mf["id"],
+                                                     "amount": 4000, "transfer_date": "2026-10-10"}, headers=h)
+    assert r.status_code in (200, 201), r.text
+    client.post("/api/accounts/transfers", json={"from_account_id": mf["id"], "to_account_id": bank["id"],
+                                                 "amount": 1000, "transfer_date": "2026-11-10"}, headers=h)
+    nov = client.get("/api/dashboard", params={"start": "2026-11-01", "end": "2026-11-30"}, headers=h).json()
+    # Only the bank's money: 10000 - 4000 invested; the 50000 in mutual funds isn't money to spend
+    assert nov["month_balance"] == {"brought_forward": 6000, "received": 1000, "spent": 0, "closing": 7000}
