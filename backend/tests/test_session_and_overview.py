@@ -128,3 +128,18 @@ def test_money_in_an_investment_is_not_brought_forward(client, make_user):
     nov = client.get("/api/dashboard", params={"start": "2026-11-01", "end": "2026-11-30"}, headers=h).json()
     # Only the bank's money: 10000 - 4000 invested; the 50000 in mutual funds isn't money to spend
     assert nov["month_balance"] == {"brought_forward": 6000, "received": 1000, "spent": 0, "closing": 7000}
+
+
+def test_money_others_owe_counts_only_once_paid_back(client, make_user):
+    u = make_user("ravi", expense=True)
+    h = headers(u)
+    bank = client.post("/api/accounts", json={"name": "Bank", "kind": "SAVINGS", "opening_balance": 10000}, headers=h).json()
+    owed = client.post("/api/accounts", json={"name": "Lent to Sam", "kind": "RECEIVABLE", "opening_balance": 2000},
+                       headers=h).json()
+    # 3000 lent in October; 1500 of it paid back in November
+    client.post("/api/accounts/transfers", json={"from_account_id": bank["id"], "to_account_id": owed["id"],
+                                                 "amount": 3000, "transfer_date": "2026-10-10"}, headers=h)
+    client.post("/api/accounts/transfers", json={"from_account_id": owed["id"], "to_account_id": bank["id"],
+                                                 "amount": 1500, "transfer_date": "2026-11-10"}, headers=h)
+    nov = client.get("/api/dashboard", params={"start": "2026-11-01", "end": "2026-11-30"}, headers=h).json()
+    assert nov["month_balance"] == {"brought_forward": 7000, "received": 1500, "spent": 0, "closing": 8500}
