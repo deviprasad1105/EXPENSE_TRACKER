@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..deps import get_current_user, resolve_target
 from ..models import MSG_PENDING, BankMessage, User
+from ..services.accounts import month_balance
 from ..services.insights import build
 from ..services.summary import balance, expenses_between, summarize, tracking_since, trend
 from ..timeutil import today_local, validate_range
@@ -42,6 +43,8 @@ def dashboard(
         "period": period,
         "granularity": granularity,
         "trend": trend(db, target.user.id, start, end, granularity),
+        # What was left when the period began (carried over from the month before), in, out, and left at its end
+        "month_balance": month_balance(db, target.user.id, start, end),
         # Bank messages auto-tracking read that wait for the user to check them: they don't count until added
         "autotrack_waiting": db.scalar(select(func.count(BankMessage.id)).where(
             BankMessage.user_id == target.user.id, BankMessage.status == MSG_PENDING)) or 0,
