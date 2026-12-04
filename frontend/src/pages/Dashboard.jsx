@@ -188,6 +188,8 @@ export default function Dashboard() {
   const prevLabel = current ? 'last month' : monthName(shiftMonth(month, -1), { month: 'long' })
   const months = monthRange(data.first_month < thisMonth ? data.first_month.slice(0, 7) : thisMonth, thisMonth)
   const period = balance.period
+  // Money left when the month began (carried over), and left at its end / now
+  const mb = balance.month_balance
 
   const pause = async (sub) => {
     if (!window.confirm(`Pause ${sub.name}? No more reminders or charges will be logged until you resume it.\n\nThis doesn't cancel the payment with your bank or UPI app.`)) return
@@ -404,6 +406,13 @@ export default function Dashboard() {
           </Link>
         </div>
         <div className="glance-tiles">
+          {mb && (
+            <div title={`What was left at the end of ${monthName(shiftMonth(month, -1))}: your accounts' opening balances plus everything received, less everything spent, before ${current ? 'this month' : label}`}>
+              <span>Brought forward</span>
+              <b className={mb.brought_forward < 0 ? 'net-neg' : ''}>{money(mb.brought_forward)}</b>
+              <small>left from {monthName(shiftMonth(month, -1), { month: 'long' })}</small>
+            </div>
+          )}
           <div>
             <span>Spent</span>
             <b>{money(period.total)}</b>
@@ -413,10 +422,21 @@ export default function Dashboard() {
             <span>Received</span>
             <b className="net-pos">{money(data.sections.funds.this_month)}</b>
           </div>
-          <div>
-            <span>Net</span>
-            <b className={data.sections.funds.this_month - period.total < 0 ? 'net-neg' : 'net-pos'}>{money(data.sections.funds.this_month - period.total)}</b>
-          </div>
+          {mb ? (
+            <div title="Brought forward + received - spent (including split bills and subscription charges)">
+              <span>{current ? 'Balance now' : `Left at the end of ${monthName(month, { month: 'long' })}`}</span>
+              <b className={mb.closing < 0 ? 'net-neg' : 'net-pos'}>{money(mb.closing)}</b>
+              <small>
+                {mb.received - mb.spent < 0 ? '' : '+'}
+                {money(mb.received - mb.spent)} {current ? 'this month' : `in ${monthName(month, { month: 'long' })}`}
+              </small>
+            </div>
+          ) : (
+            <div>
+              <span>Net</span>
+              <b className={data.sections.funds.this_month - period.total < 0 ? 'net-neg' : 'net-pos'}>{money(data.sections.funds.this_month - period.total)}</b>
+            </div>
+          )}
           <div>
             <span>Average a day</span>
             <b>{money(period.average_per_day)}</b>

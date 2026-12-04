@@ -94,3 +94,20 @@ def test_overview_counts_messages_waiting_for_review(client, make_user):
         "body": f"INR 250.00 debited from A/c no. XX1234 on {day} UPI/P2M/631234567890/SWIGGY LIMITED. - Axis Bank"}]})
     assert r.status_code == 201 and r.json()["results"][0]["status"] == "PENDING", r.text
     assert client.get("/api/dashboard", headers=h).json()["autotrack_waiting"] == 1
+
+
+def test_overview_brings_forward_what_was_left_last_month(client, make_user):
+    u = make_user("ravi", expense=True)
+    h = headers(u)
+    client.post("/api/accounts", json={"name": "Bank", "kind": "SAVINGS", "opening_balance": 1000}, headers=h)
+    client.post("/api/funds", json={"amount": 5000, "fund_date": "2026-10-01", "source": "Salary"}, headers=h)
+    client.post("/api/expenses", json={"expense_date": "2026-10-15", "item_name": "Rent", "category": "Rent",
+                                       "quantity": 1, "amount": 2500}, headers=h)
+    client.post("/api/funds", json={"amount": 3000, "fund_date": "2026-11-01", "source": "Salary"}, headers=h)
+    client.post("/api/expenses", json={"expense_date": "2026-11-05", "item_name": "Food", "category": "Food",
+                                       "quantity": 1, "amount": 700}, headers=h)
+    nov = client.get("/api/dashboard", params={"start": "2026-11-01", "end": "2026-11-30"}, headers=h).json()
+    # October left 1000 + 5000 - 2500 = 3500, which November starts with
+    assert nov["month_balance"] == {"brought_forward": 3500, "received": 3000, "spent": 700, "closing": 5800}
+    dec = client.get("/api/dashboard", params={"start": "2026-12-01", "end": "2026-12-31"}, headers=h).json()
+    assert dec["month_balance"]["brought_forward"] == 5800
