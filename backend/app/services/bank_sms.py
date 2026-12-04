@@ -43,6 +43,10 @@ _REQUEST = re.compile(r"\b(has\s+requested|requested\s+(?:money|rs|inr|₹)|coll
 # Money that hasn't moved yet: "will be debited on 5th", "will be credited in 3 to 5 working days", "on approving"
 _FUTURE = re.compile(r"\b(will\s+be\s+(?:auto[\s-]?)?(?:debited|credited|deducted|charged|refunded|reversed|processed)"
                      r"|on\s+approving|once\s+(?:you\s+)?approve|if\s+any\s+amount\s+(?:was|is|has\s+been)\s+deducted)\b", re.I)
+# An IPO application (ASBA / UPI mandate): the money is only blocked in the account until allotment. A request to
+# approve the mandate, the block, its release, or shares credited to the demat account aren't money spent; only the
+# debit on allotment is (and that message says debited)
+_IPO = re.compile(r"\b(ipo|asba|public\s+issue)\b|\bmandate\b.{0,80}\b(?:un)?block|\b(?:un)?block\w*\b.{0,80}\bmandate\b", re.I)
 # Cash on delivery: nothing is paid until the parcel comes (then in cash)
 _COD = re.compile(r"\b(cod|cash\s+on\s+delivery|pay\s+on\s+delivery)\b", re.I)
 # Pay Later (buy now, pay later): a purchase on credit, paid off later like a card bill
@@ -348,6 +352,9 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
         raise NotATransaction("A payment request, not a payment")
     if _FAILED.search(flat) and (future or not _REFUND.search(flat)):
         raise NotATransaction("A failed or declined payment: no money moved")
+    if _IPO.search(flat) and not re.search(r"\b(debited|deducted)\b", flat, re.I):
+        raise NotATransaction("An IPO mandate: the money is only blocked until allotment, not spent. If shares are "
+                              "allotted, the bank's debit message is recorded")
     if _COD.search(flat) and not re.search(r"\b(debited|credited|spent|withdrawn)\b", flat, re.I):
         raise NotATransaction("Cash on delivery: nothing was paid from an account")
     bank = bank_for_sender(sender)
