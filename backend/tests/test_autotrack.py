@@ -773,3 +773,20 @@ def test_with_auto_tracking_off_the_link_stays_the_upi_tracker(client, db, asha)
     hook = client.post("/api/upi/token", headers=headers(asha)).json()["hook_path"]
     r = client.post(hook, json={"text": UPI}).json()
     assert "via" not in r and not db.scalars(select(BankMessage)).all()
+
+
+@pytest.mark.parametrize("text", [
+    "You've received an IPO request from ACME WIDGETS for ₹14,625.00: Click to accept.",
+    "Rs.14,625.00 blocked in your A/c XX7788 towards IPO application of ACME WIDGETS LTD. Amount will remain blocked till allotment.",
+    "Your UPI mandate for ACME WIDGETS of Rs 14625.00 is successfully created and the amount is blocked.",
+    "Your IPO mandate for ACME WIDGETS has been revoked. Rs 14625.00 is unblocked in A/c XX7788.",
+    "ASBA: INR 14,625.00 released in A/c XX7788 for public issue of ACME WIDGETS.",
+])
+def test_an_ipo_mandate_is_only_blocked_money_not_spent(text):
+    with pytest.raises(NotATransaction, match="IPO mandate"):
+        parse_bank_message(text, "PhonePe", R)
+
+
+def test_the_debit_on_ipo_allotment_is_money_spent():
+    p = parse_bank_message("INR 14,625.00 debited from A/c XX7788 on allotment of IPO of ACME WIDGETS LTD.", "AXISBK", R)
+    assert p.direction == DEBIT and p.amount == Decimal("14625.00") and p.last4 == "7788"
