@@ -407,7 +407,7 @@ export default function Dashboard() {
         </div>
         <div className="glance-tiles">
           {mb && (
-            <div title={`What was left at the end of ${monthName(shiftMonth(month, -1))} in the accounts you can spend from (investments are left out until sold): opening balances plus everything received, less everything spent or invested, before ${current ? 'this month' : label}`}>
+            <div title={`What was left at the end of ${monthName(shiftMonth(month, -1))} in the accounts you can spend from (investments and money others owe you are left out until sold or paid back): opening balances plus everything received, less everything spent or invested, before ${current ? 'this month' : label}`}>
               <span>Brought forward</span>
               <b className={mb.brought_forward < 0 ? 'net-neg' : ''}>{money(mb.brought_forward)}</b>
               <small>left from {monthName(shiftMonth(month, -1), { month: 'long' })}</small>

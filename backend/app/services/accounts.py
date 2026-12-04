@@ -57,9 +57,9 @@ def _primary_extra(db: Session, user_id: int, month_start: date) -> dict[str, De
     return {"received": received + settled_in, "spent": spent + split_paid + settled_out + charges, "spent_this_month": month}
 
 
-# Money in these accounts can't be spent until it is taken out (an investment is sold): the Overview's balance leaves
-# them out, and moving money into one of them lowers it
-NOT_SPENDABLE = ("INVESTMENT",)
+# Money in these accounts can't be spent until it is taken out (an investment is sold) or paid back (money others owe
+# you): the Overview's balance leaves them out, moving money into one lowers it, and money coming back raises it
+NOT_SPENDABLE = ("INVESTMENT", "RECEIVABLE")
 
 
 def _moved(db: Session, user_id: int, start: date | None, end: date, kept: set[int]) -> tuple[Decimal, Decimal]:
@@ -99,7 +99,8 @@ def _moved(db: Session, user_id: int, start: date | None, end: date, kept: set[i
 def month_balance(db: Session, user_id: int, start: date, end: date) -> dict[str, float]:
     """The money there was to spend at the start of the period (brought forward: the spendable accounts' opening
     balances plus everything received less everything spent or invested until then), what came in and went out
-    during it, and what is left at its end. Investment accounts are left out: that money can't be spent until sold."""
+    during it, and what is left at its end. Investment accounts and money others owe are left out: that money can't
+    be spent until it is sold or paid back."""
     accounts = db.execute(select(Account.id, Account.opening_balance).where(
         Account.user_id == user_id, Account.kind.not_in(NOT_SPENDABLE))).all()
     kept = {a for a, _ in accounts}
