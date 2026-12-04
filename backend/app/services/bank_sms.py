@@ -47,6 +47,11 @@ _FUTURE = re.compile(r"\b(will\s+be\s+(?:auto[\s-]?)?(?:debited|credited|deducte
 # approve the mandate, the block, its release, or shares credited to the demat account aren't money spent; only the
 # debit on allotment is (and that message says debited)
 _IPO = re.compile(r"\b(ipo|asba|public\s+issue)\b|\bmandate\b.{0,80}\b(?:un)?block|\b(?:un)?block\w*\b.{0,80}\bmandate\b", re.I)
+# On allotment the money is taken: "debited", or "mandate … executed". With a partial allotment the message may name
+# the blocked amount too, so the amount is the one next to the word that says it was taken
+_IPO_TAKEN = re.compile(r"\b(debited|deducted|executed|recovered)\b", re.I)
+_IPO_AMOUNT = re.compile(r"\b(?:debited|deducted|recovered)\b\s*(?:by|for|with|of)?\s*" + _AMT + "|" + _AMT
+                         + r"(?:(?!rs\b|inr\b|₹|\bblock|\bunblock|\breleas)[^;])*?\b(?:debited|deducted|executed|recovered)\b", re.I)
 # Cash on delivery: nothing is paid until the parcel comes (then in cash)
 _COD = re.compile(r"\b(cod|cash\s+on\s+delivery|pay\s+on\s+delivery)\b", re.I)
 # Pay Later (buy now, pay later): a purchase on credit, paid off later like a card bill
@@ -352,14 +357,15 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
         raise NotATransaction("A payment request, not a payment")
     if _FAILED.search(flat) and (future or not _REFUND.search(flat)):
         raise NotATransaction("A failed or declined payment: no money moved")
-    if _IPO.search(flat) and not re.search(r"\b(debited|deducted)\b", flat, re.I):
+    ipo = bool(_IPO.search(flat))
+    if ipo and not _IPO_TAKEN.search(flat):
         raise NotATransaction("An IPO mandate: the money is only blocked until allotment, not spent. If shares are "
                               "allotted, the bank's debit message is recorded")
     if _COD.search(flat) and not re.search(r"\b(debited|credited|spent|withdrawn)\b", flat, re.I):
         raise NotATransaction("Cash on delivery: nothing was paid from an account")
     bank = bank_for_sender(sender)
     pay_later_spend = bool(_PAY_LATER.search(flat) and _PAY_LATER_SPEND.search(flat))
-    debit, credit = _DEBIT.search(flat) or pay_later_spend, _CREDIT.search(flat)
+    debit, credit = _DEBIT.search(flat) or pay_later_spend or (ipo and _IPO_TAKEN.search(flat)), _CREDIT.search(flat)
     if _PAY_LATER.search(flat) and not bank:
         brand = _PAY_LATER_BRAND.search(flat)
         bank = f"{brand.group(1).capitalize()} Pay Later" if brand else "Pay Later"
@@ -407,6 +413,8 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
     if topup:
         direction = DEBIT
     amount = _txn_amount(flat)
+    if ipo and direction == DEBIT and (taken := _IPO_AMOUNT.search(flat)):
+        amount = _money(taken.group(1) or taken.group(2)) or amount
     if amount is None:
         raise Unreadable("Couldn't find the amount")
     if amount > Decimal("9999999999.99"):
