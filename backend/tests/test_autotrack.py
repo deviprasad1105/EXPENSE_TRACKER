@@ -790,3 +790,17 @@ def test_an_ipo_mandate_is_only_blocked_money_not_spent(text):
 def test_the_debit_on_ipo_allotment_is_money_spent():
     p = parse_bank_message("INR 14,625.00 debited from A/c XX7788 on allotment of IPO of ACME WIDGETS LTD.", "AXISBK", R)
     assert p.direction == DEBIT and p.amount == Decimal("14625.00") and p.last4 == "7788"
+
+
+@pytest.mark.parametrize("text, amount", [
+    # Some banks say the mandate was executed instead of debited
+    ("Your UPI mandate for IPO of ACME WIDGETS for Rs 14625.00 has been executed from A/c XX7788.", "14625.00"),
+    # Partial allotment: 2 lots blocked, 1 allotted; the amount is the one taken, not the one blocked
+    ("Rs 29,250.00 blocked for IPO of ACME WIDGETS; Rs 14,625.00 debited from A/c XX7788 on allotment and the rest unblocked.",
+     "14625.00"),
+    ("IPO ACME WIDGETS: blocked amount Rs 29,250.00, Rs 14,625.00 debited from A/c XX7788, Rs 14,625.00 released.", "14625.00"),
+    ("INR 14,625.00 debited from A/c XX7788 for IPO ACME WIDGETS. Balance blocked amount INR 14,625.00 unblocked.", "14625.00"),
+])
+def test_the_money_taken_on_ipo_allotment_is_recorded(text, amount):
+    p = parse_bank_message(text, "AXISBK", R)
+    assert p.direction == DEBIT and p.amount == Decimal(amount) and p.last4 == "7788"
