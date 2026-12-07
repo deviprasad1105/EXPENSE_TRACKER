@@ -804,3 +804,22 @@ def test_the_debit_on_ipo_allotment_is_money_spent():
 def test_the_money_taken_on_ipo_allotment_is_recorded(text, amount):
     p = parse_bank_message(text, "AXISBK", R)
     assert p.direction == DEBIT and p.amount == Decimal(amount) and p.last4 == "7788"
+
+
+
+def test_an_axis_debit_alert_that_starts_with_debit_is_money_spent():
+    p = parse_bank_message("Debit INR 26000.00\nAxis Bank A/c XX7788\n07-12-26 10:10:32\nNEFT/MB/\nAXOMB34100000001/D\n"
+                           "WhatsApp BAL to 910000000000\nNot You? SMS BLOCKALL CustID to 910000000001", "VA-AXISBK-S", R)
+    assert p.direction == DEBIT and p.amount == Decimal("26000.00") and p.last4 == "7788"
+    assert p.ref == "AXOMB34100000001"  # not the bank's WhatsApp number
+
+
+def test_an_axis_credit_alert_that_starts_with_credit_is_money_received():
+    p = parse_bank_message("Credit INR 500.00\nAxis Bank A/c XX7788\n07-12-26 10:10:32\nNEFT/RAVI KUMAR", "AXISBK", R)
+    assert p.direction == CREDIT and p.amount == Decimal("500.00") and p.last4 == "7788"
+
+
+def test_the_senders_bank_confirming_the_payee_was_credited_is_skipped():
+    with pytest.raises(NotATransaction, match="reached the payee"):
+        parse_bank_message("Your NEFT txn with Ref. No. AXOMB34100000001 for INR 26000.00 is credited to beneficiary "
+                           "Ravi Kumar, A/c no. XX9911 on 07-12-26 at 10:34:53 IST - Axis Bank", "AD-AXISBK-S", R)

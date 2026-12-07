@@ -77,6 +77,11 @@ _DEBIT = re.compile(
     # UPI apps: "Your ₹10 payment to X", "₹1 Payment Successful", "Payment completed"
     r"|(?:rs\.?|inr|₹)\s*[\d,.]+\s+payment|payment\s+(?:is\s+|was\s+|has\s+been\s+)?(?:successful|completed|done))\b", re.I)
 _CREDIT = re.compile(r"\b(credited|received|deposited|refund(?:ed)?|reversed|reversal|cashback\s+of|added\s+to\s+your|sent\s+you)\b", re.I)
+# Axis Bank starts with the direction: "Debit INR 26000.00 Axis Bank A/c XX1234 …" / "Credit INR 500.00 …"
+_LEADING = re.compile(r"^(debit|credit)\s+(?:of\s+)?(?:rs\.?|inr|₹)", re.I)
+# The sender's bank confirming a transfer reached the payee ("Your NEFT txn … is credited to beneficiary RAVI, A/c no.
+# XX9911"): the money went out in the debit message already; the account named is the payee's, not the user's
+_TO_BENEFICIARY = re.compile(r"\bcredited\s+to\s+(?:the\s+)?beneficiary\b|\bbeneficiary\b.{0,60}\bcredited\b", re.I)
 _LAST4 = re.compile(
     r"(?:a/?c|acct|account|card|ac)\s*(?:no\.?|number|num)?\s*(?:ending(?:\s+(?:with|in))?)?\s*[:#-]?\s*[*xX.\s]*(\d{3,6})\b"
     r"|ending\s+(?:with|in)?\s*[*xX]*(\d{4})\b"
@@ -361,11 +366,18 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
     if ipo and not _IPO_TAKEN.search(flat):
         raise NotATransaction("An IPO mandate: the money is only blocked until allotment, not spent. If shares are "
                               "allotted, the bank's debit message is recorded")
+    if _TO_BENEFICIARY.search(flat) and not re.search(r"\b(debited|debit)\b", flat, re.I):
+        raise NotATransaction("A confirmation that your transfer reached the payee: the bank's debit message records it")
     if _COD.search(flat) and not re.search(r"\b(debited|credited|spent|withdrawn)\b", flat, re.I):
         raise NotATransaction("Cash on delivery: nothing was paid from an account")
     bank = bank_for_sender(sender)
     pay_later_spend = bool(_PAY_LATER.search(flat) and _PAY_LATER_SPEND.search(flat))
     debit, credit = _DEBIT.search(flat) or pay_later_spend or (ipo and _IPO_TAKEN.search(flat)), _CREDIT.search(flat)
+    if lead := _LEADING.search(flat):
+        if lead.group(1).lower() == "debit":
+            debit, credit = lead, None
+        else:
+            debit, credit = None, lead
     if _PAY_LATER.search(flat) and not bank:
         brand = _PAY_LATER_BRAND.search(flat)
         bank = f"{brand.group(1).capitalize()} Pay Later" if brand else "Pay Later"
@@ -440,7 +452,10 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
     last4 = _LAST4.search(flat)
     vpas = [v.lower() for v in VPA_RE.findall(flat)]
     ref = _REF.search(flat)
-    ref = ref.group(1) if ref and re.search(r"\d", ref.group(1)) else (re.search(r"\b(\d{12})\b", flat) or [None, None])[1]
+    # "NEFT/MB/AXOMB34102031494/D" (Axis): the reference is in the narration, before any helpline number
+    narr_ref = re.search(r"\b(?:neft|imps|rtgs)/(?:[A-Za-z]{1,4}/)?\s*([A-Za-z0-9]{10,22})\b", flat, re.I)
+    ref = (ref.group(1) if ref and re.search(r"\d", ref.group(1)) else narr_ref.group(1) if narr_ref
+           else (re.search(r"\b(\d{12})\b", flat) or [None, None])[1])
     bal = _BALANCE.search(flat)
     if topup:
         brand = _TOPUP_BRAND.search(flat)
