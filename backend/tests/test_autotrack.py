@@ -823,3 +823,111 @@ def test_the_senders_bank_confirming_the_payee_was_credited_is_skipped():
     with pytest.raises(NotATransaction, match="reached the payee"):
         parse_bank_message("Your NEFT txn with Ref. No. AXOMB34100000001 for INR 26000.00 is credited to beneficiary "
                            "Ravi Kumar, A/c no. XX9911 on 07-12-26 at 10:34:53 IST - Axis Bank", "AD-AXISBK-S", R)
+
+
+# ---------- money moved between the user's own bank accounts ----------
+@pytest.fixture
+def ravi(client, db, make_user):
+    user = make_user("ravi", expense=True, upi=True)
+    user.full_name = "Ravi Kumar"
+    db.commit()
+    ids = {}
+    for name, last4 in (("Axis Bank", "1234"), ("SBI Bank", "5678")):
+        r = client.post("/api/accounts", json={"name": name, "kind": "SAVINGS", "last4": last4}, headers=headers(user))
+        assert r.status_code == 201, r.text
+        ids[name] = r.json()["id"]
+    user.ids = ids
+    return user
+
+
+def _at(hour, day=None):
+    return datetime.combine(day or DAY, datetime.min.time()).replace(hour=hour).isoformat()
+
+
+def _axis_out(hour=10, ref="AXOMB34100000001"):
+    return {"sender": "VA-AXISBK-S", "source": "SMS", "received_at": _at(hour),
+            "body": f"Debit INR 26000.00\nAxis Bank A/c XX1234\n{DMY} 10:10:32\nNEFT/MB/\n{ref}/D\n"
+                    "WhatsApp BAL to 910000000000\nNot You? SMS BLOCKALL CustID to 910000000001"}
+
+
+def _sbi_in(hour=11, day=None, party="RAVI KUMAR", ref="AXOMB34100000001"):
+    d = day or DAY
+    return {"sender": "VM-SBIINB", "source": "SMS", "received_at": _at(hour, d),
+            "body": f"Dear Customer, your A/c X5678 is credited by Rs.26,000.00 on {d:%d%b%y} by NEFT from {party} "
+                    f"Ref No {ref}. -SBI"}
+
+
+def _confirmation(hour=10, last4="5678"):
+    return {"sender": "AD-AXISBK-S", "source": "SMS", "received_at": _at(hour),
+            "body": "Your NEFT txn with Ref. No. AXOMB34100000001 for INR 26000.00 is credited to beneficiary Ravi Kumar, "
+                    f"A/c no. XX{last4} on {DMY} at 10:34:53 IST - Axis Bank"}
+
+
+def _one_transfer(db, user):
+    t = db.scalars(select(AccountTransfer)).one()
+    assert (t.from_account_id, t.to_account_id, t.amount) == (user.ids["Axis Bank"], user.ids["SBI Bank"], Decimal("26000.00"))
+    assert not db.scalars(select(Expense)).all() and not db.scalars(select(Fund)).all()
+    return t
+
+
+def test_a_debit_and_a_credit_between_own_accounts_are_one_transfer(client, db, ravi):
+    _settings(client, ravi, mode="AUTO")
+    out = _send(client, ravi, _axis_out(), _sbi_in())
+    assert out["counts"] == {"CREATED": 1, "DUPLICATE": 1}, out
+    _one_transfer(db, ravi)
+
+
+def test_the_credit_arriving_first_works_too(client, db, ravi):
+    _settings(client, ravi, mode="AUTO")
+    _send(client, ravi, _sbi_in(hour=10))
+    _send(client, ravi, _axis_out(hour=11))
+    _one_transfer(db, ravi)
+
+
+def test_review_mode_suggests_one_transfer(client, db, ravi):
+    _settings(client, ravi)
+    first, second = _send(client, ravi, _axis_out(), _sbi_in())["results"]
+    assert first["status"] == "PENDING" and first["suggestion"] == "TRANSFER" and not first["reason"]
+    assert (first["account_id"], first["to_account_id"]) == (ravi.ids["Axis Bank"], ravi.ids["SBI Bank"])
+    assert second["status"] == "DUPLICATE" and "other side of a transfer" in second["reason"]
+    r = client.post(f"/api/autotrack/messages/{first['id']}/accept", json={}, headers=headers(ravi))
+    assert r.status_code == 200, r.text
+    _one_transfer(db, ravi)
+
+
+def test_the_senders_confirmation_naming_an_own_account_makes_the_debit_a_transfer(client, db, ravi):
+    _settings(client, ravi, mode="AUTO")
+    assert _send(client, ravi, _axis_out())["results"][0]["status"] == "CREATED"
+    assert len(db.scalars(select(Expense)).all()) == 1
+    conf = _send(client, ravi, _confirmation(hour=10))["results"][0]
+    assert conf["status"] == "IGNORED" and "SBI Bank" in conf["reason"]
+    _one_transfer(db, ravi)
+    # SBI's own message, later: the other side, not money received
+    assert _send(client, ravi, _sbi_in(hour=12))["results"][0]["status"] == "DUPLICATE"
+    _one_transfer(db, ravi)
+
+
+def test_a_confirmation_naming_someone_elses_account_changes_nothing(client, db, ravi):
+    _settings(client, ravi, mode="AUTO")
+    _send(client, ravi, _axis_out(), _confirmation(last4="9911"))
+    assert len(db.scalars(select(Expense)).all()) == 1 and not db.scalars(select(AccountTransfer)).all()
+
+
+def test_same_amount_a_day_apart_from_someone_else_only_hints(client, db, ravi):
+    """A debit and an unrelated credit of the same amount: not joined without asking."""
+    _settings(client, ravi, mode="AUTO")
+    _send(client, ravi, _axis_out(hour=9, ref="AXOMB34100000009"))
+    msg = _send(client, ravi, _sbi_in(hour=18, day=DAY + timedelta(days=1) if DAY < today_local() else DAY,
+                                      party="ACME TRADERS", ref="NEFT99887766"))["results"][0]
+    assert msg["status"] == "PENDING" and "other side of" in msg["reason"] and "choose Transfer" in msg["reason"]
+    assert len(db.scalars(select(Expense)).all()) == 1 and not db.scalars(select(AccountTransfer)).all()
+
+
+def test_a_transfer_typed_in_by_hand_is_not_counted_again(client, db, ravi):
+    _settings(client, ravi, mode="AUTO")
+    r = client.post("/api/accounts/transfers", json={"from_account_id": ravi.ids["Axis Bank"], "to_account_id": ravi.ids["SBI Bank"],
+                                                     "amount": "26000", "transfer_date": DAY.isoformat()}, headers=headers(ravi))
+    assert r.status_code in (200, 201), r.text
+    msg = _send(client, ravi, _sbi_in())["results"][0]
+    assert msg["status"] == "PENDING" and "Axis Bank → SBI Bank" in msg["reason"] and "may be the same" in msg["reason"]
+    assert not db.scalars(select(Fund)).all()
