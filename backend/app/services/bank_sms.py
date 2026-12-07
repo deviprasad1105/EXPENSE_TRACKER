@@ -167,6 +167,15 @@ class NotATransaction(ValueError):
     """The message isn't about money that moved (an OTP, an offer, a balance update…): skipped quietly."""
 
 
+class ToBeneficiary(NotATransaction):
+    """The sender's bank confirming a transfer reached the payee: not a transaction itself, but it names the payee's
+    account, which may be another of the user's own (then the debit was a transfer between their accounts)."""
+
+    def __init__(self, reason: str, amount: Decimal | None, last4: str | None, ref: str | None):
+        super().__init__(reason)
+        self.amount, self.last4, self.ref = amount, last4, ref
+
+
 class Unreadable(ValueError):
     """It looks like a transaction, but a part of it couldn't be read: shown to the user to add by hand."""
 
@@ -366,8 +375,11 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
     if ipo and not _IPO_TAKEN.search(flat):
         raise NotATransaction("An IPO mandate: the money is only blocked until allotment, not spent. If shares are "
                               "allotted, the bank's debit message is recorded")
-    if _TO_BENEFICIARY.search(flat) and not re.search(r"\b(debited|debit)\b", flat, re.I):
-        raise NotATransaction("A confirmation that your transfer reached the payee: the bank's debit message records it")
+    if (to_beneficiary := _TO_BENEFICIARY.search(flat)) and not re.search(r"\b(debited|debit)\b", flat, re.I):
+        last4 = _LAST4.search(flat[to_beneficiary.start():])
+        ref = _REF.search(flat)
+        raise ToBeneficiary("A confirmation that your transfer reached the payee: the bank's debit message records it",
+                            _txn_amount(flat), _digits(last4), ref.group(1) if ref else None)
     if _COD.search(flat) and not re.search(r"\b(debited|credited|spent|withdrawn)\b", flat, re.I):
         raise NotATransaction("Cash on delivery: nothing was paid from an account")
     bank = bank_for_sender(sender)

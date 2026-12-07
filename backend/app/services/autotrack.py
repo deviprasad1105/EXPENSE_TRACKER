@@ -34,8 +34,8 @@ from .accounts import resolve_account
 from .aliases import label_new
 from .report_style import rupees
 from .bank_sms import (
-    CH_ATM, CH_CARD, CH_CARD_BILL, CH_UPI, CREDIT, DEBIT, KIND_BILL, NotATransaction, ParsedBank, Unreadable, guess_category,
-    parse_bank_message,
+    CH_ATM, CH_CARD, CH_CARD_BILL, CH_UPI, CREDIT, DEBIT, KIND_BILL, NotATransaction, ParsedBank, ToBeneficiary, Unreadable,
+    guess_category, parse_bank_message,
 )
 from .budgets import check_budgets
 from .cards import SRC_SMS, save_bill
@@ -126,20 +126,39 @@ def _body_hash(user_id: int, sender: str | None, body: str, received: datetime) 
     return hashlib.sha256(f"{user_id}|{(sender or '').upper()}|{flat}|{received.date()}".encode()).hexdigest()
 
 
-def _possible_existing(db: Session, user_id: int, parsed: ParsedBank, suggestion: str) -> str | None:
+def _possible_existing(db: Session, user_id: int, parsed: ParsedBank | BankMessage, suggestion: str,
+                       account_id: int | None = None) -> str | None:
     """A record with the same date and amount already exists (added by hand or imported): say which."""
     if suggestion == SUG_EXPENSE:
         row = db.scalar(select(Expense).where(Expense.user_id == user_id, Expense.expense_date == parsed.txn_date,
                                               Expense.amount == parsed.amount).limit(1))
-        return row and f"An expense of {row.amount} on {row.expense_date:%d %b} ('{row.item_name}') may be the same"
+        return (row and f"An expense of {row.amount} on {row.expense_date:%d %b} ('{row.item_name}') may be the same"
+                or _transfer_covering(db, user_id, parsed, account_id))
     if suggestion == SUG_INCOME:
         row = db.scalar(select(Fund).where(Fund.user_id == user_id, Fund.fund_date == parsed.txn_date,
                                            Fund.amount == parsed.amount).limit(1))
-        return row and f"Money received of {row.amount} on {row.fund_date:%d %b} ('{row.source}') may be the same"
+        return (row and f"Money received of {row.amount} on {row.fund_date:%d %b} ('{row.source}') may be the same"
+                or _transfer_covering(db, user_id, parsed, account_id))
     row = db.scalar(select(AccountTransfer).where(
         AccountTransfer.user_id == user_id, AccountTransfer.amount == parsed.amount,
         AccountTransfer.transfer_date.between(parsed.txn_date - timedelta(days=5), parsed.txn_date + timedelta(days=5))).limit(1))
     return row and f"A transfer of {row.amount} on {row.transfer_date:%d %b} may be the same"
+
+
+def _transfer_covering(db: Session, user_id: int, parsed: ParsedBank | BankMessage, account_id: int | None) -> str | None:
+    """Money out of (or into) this account that a transfer between the user's accounts already records: the debit of
+    a transfer typed in by hand, say, isn't spending."""
+    if not account_id:
+        return None
+    side = AccountTransfer.from_account_id if parsed.direction == DEBIT else AccountTransfer.to_account_id
+    row = db.scalar(select(AccountTransfer).where(
+        AccountTransfer.user_id == user_id, AccountTransfer.amount == parsed.amount, side == account_id,
+        AccountTransfer.transfer_date.between(parsed.txn_date - timedelta(days=PAIR_DAYS), parsed.txn_date + timedelta(days=PAIR_DAYS))).limit(1))
+    if not row:
+        return None
+    names = {a.id: a.name for a in db.scalars(select(Account).where(Account.id.in_((row.from_account_id, row.to_account_id))))}
+    return (f"A transfer of {row.amount} on {row.transfer_date:%d %b} ({names.get(row.from_account_id, '?')} → "
+            f"{names.get(row.to_account_id, '?')}) may be the same")
 
 
 def _duplicate_of(db: Session, user: User, parsed: ParsedBank, received: datetime) -> str | None:
@@ -204,6 +223,120 @@ def _card_bill_pair(db: Session, user: User, parsed: ParsedBank) -> BankMessage 
 
 # Accounts a UPI payment can come from
 BANK_KINDS = ("SAVINGS", "CURRENT", "SALARY")
+# How far apart (in days) the two sides of a transfer between the user's accounts may be (NEFT can take a day)
+PAIR_DAYS = 2
+# Both messages arriving this close together makes them one transfer without asking
+PAIR_SURE = timedelta(hours=3)
+
+
+def _bank_account(accounts: list[Account], account_id: int | None) -> Account | None:
+    a = next((a for a in accounts if a.id == account_id), None) if account_id else None
+    return a if a and a.is_active and a.kind in BANK_KINDS else None
+
+
+def _names_self(user: User, *parties: str | None) -> bool:
+    """The other party is the user: "self", or their own name ("credited to Ravi Kumar" when they are Ravi Kumar)."""
+    mine = _words(user.full_name)
+    return any(p and (re.search(r"\bself\b", p, re.I) or (len(mine) >= 2 and mine <= _words(p))) for p in parties)
+
+
+def _apart(a: datetime, b: datetime) -> timedelta:
+    return abs(a.replace(tzinfo=None) - b.replace(tzinfo=None))
+
+
+def _transfer_pair(db: Session, user: User, msg: BankMessage, parsed: ParsedBank,
+                   accounts: list[Account]) -> tuple[BankMessage, bool] | None:
+    """The other side of money moved between two of the user's bank accounts: a debit from one and a credit of the
+    same amount to another, a day or two apart. Returns that message and whether it is sure to be the same money
+    (the same reference, both arriving within a few hours, or the payee is the user), or None."""
+    if msg.suggestion not in (SUG_EXPENSE, SUG_INCOME) or parsed.channel in (CH_CARD_BILL, CH_ATM, CH_CARD) \
+            or not _bank_account(accounts, msg.account_id):
+        return None
+    rows = db.scalars(select(BankMessage).where(
+        BankMessage.user_id == user.id, BankMessage.status.in_((MSG_CREATED, MSG_PENDING)), BankMessage.id != (msg.id or 0),
+        BankMessage.amount == parsed.amount, BankMessage.direction == (DEBIT if parsed.direction == CREDIT else CREDIT),
+        BankMessage.txn_date.between(parsed.txn_date - timedelta(days=PAIR_DAYS), parsed.txn_date + timedelta(days=PAIR_DAYS)),
+    ).order_by(BankMessage.id.desc())).all()
+    for other in rows:
+        if other.suggestion == SUG_TRANSFER:
+            # Already a transfer (the sender's bank said whose account it reached): this is its other end
+            end = other.to_account_id if parsed.direction == CREDIT else other.account_id
+            if other.channel not in (CH_CARD_BILL, CH_ATM) and end == msg.account_id:
+                return other, True
+            continue
+        if other.suggestion not in (SUG_EXPENSE, SUG_INCOME) or other.channel in (CH_CARD_BILL, CH_ATM, CH_CARD) \
+                or not _bank_account(accounts, other.account_id) or other.account_id == msg.account_id:
+            continue
+        sure = bool((parsed.ref and parsed.ref == other.ref) or _apart(msg.received_at, other.received_at) <= PAIR_SURE
+                    or _names_self(user, parsed.party, other.party))
+        return other, sure
+    return None
+
+
+def _make_transfer(db: Session, user: User, msg: BankMessage, from_id: int, to_id: int, accounts: list[Account]) -> bool:
+    """Turn a message read as spending or money received into a transfer between two of the user's accounts. One
+    already recorded (automatic mode) has its expense / money received replaced by the transfer; one the user
+    recorded themselves in review mode is left as they chose. Returns whether it was turned."""
+    record = None
+    if msg.status == MSG_CREATED:
+        if user.autotrack_mode != MODE_AUTO:
+            return False
+        record = db.get(Expense, msg.expense_id) if msg.expense_id else db.get(Fund, msg.fund_id) if msg.fund_id else None
+        if record is None or record.amount != msg.amount or is_locked(get_books(db, user.id), msg.txn_date):
+            return False
+    names = {a.id: a.name for a in accounts}
+    if record is not None:
+        msg.expense_id = msg.fund_id = None
+        db.delete(record)
+        db.flush()
+    msg.suggestion, msg.account_id, msg.to_account_id, msg.category = SUG_TRANSFER, from_id, to_id, None
+    msg.name = f"{names.get(from_id, 'Account')} → {names.get(to_id, 'Account')}"[:100]
+    if record is not None:
+        create_record(db, user, msg)
+        return True
+    msg.reason = _missing(msg) or _possible_existing(db, user.id, msg, SUG_TRANSFER)
+    if not msg.reason and user.autotrack_mode == MODE_AUTO:
+        try:
+            create_record(db, user, msg)
+        except HTTPException as e:
+            msg.reason = str(e.detail)
+    return True
+
+
+def _join_transfer(db: Session, user: User, msg: BankMessage, other: BankMessage, accounts: list[Account]) -> bool:
+    """This message and an earlier one are the two sides of one transfer: the earlier one becomes (or already is) the
+    transfer and this one is marked as its other side. Returns False when the earlier one is left as it was."""
+    if other.suggestion != SUG_TRANSFER:
+        debit, credit = (msg, other) if msg.direction == DEBIT else (other, msg)
+        if not _make_transfer(db, user, other, debit.account_id, credit.account_id, accounts):
+            return False
+    msg.status, msg.reason = MSG_DUPLICATE, f"The other side of a transfer between your accounts ({other.name})"[:300]
+    msg.suggestion, msg.account_id, msg.to_account_id = SUG_TRANSFER, other.account_id, other.to_account_id
+    return True
+
+
+def _pair_hint(other: BankMessage) -> str:
+    return (f"This may be the other side of {_one_line(other)} on {other.txn_date:%d %b} ({other.sender or other.source.lower()}): "
+            "if you moved money between your own accounts, choose Transfer")[:300]
+
+
+def _beneficiary_confirmed(db: Session, user: User, msg: BankMessage, e: ToBeneficiary) -> None:
+    """The sender's bank says the transfer reached an account: when that is one of the user's own, the debit is a
+    transfer to it (and the credit message from that bank, when it comes, its other side)."""
+    accounts = list(db.scalars(select(Account).where(Account.user_id == user.id)))
+    to = next((a for a in accounts if a.is_active and a.kind in BANK_KINDS and _digits_match(a, e.last4)), None) \
+        if e.last4 and e.amount else None
+    if not to:
+        return
+    rows = db.scalars(select(BankMessage).where(
+        BankMessage.user_id == user.id, BankMessage.status.in_((MSG_CREATED, MSG_PENDING)), BankMessage.direction == DEBIT,
+        BankMessage.amount == e.amount, BankMessage.suggestion == SUG_EXPENSE, BankMessage.account_id.is_not(None),
+        BankMessage.account_id != to.id, BankMessage.received_at >= msg.received_at - timedelta(days=PAIR_DAYS),
+    ).order_by(BankMessage.id.desc())).all()
+    debit = next((r for r in rows if e.ref and r.ref == e.ref), None) \
+        or next((r for r in rows if _apart(r.received_at, msg.received_at) <= PAIR_SURE), None)
+    if debit and _bank_account(accounts, debit.account_id) and _make_transfer(db, user, debit, debit.account_id, to.id, accounts):
+        msg.reason = f"Your transfer reached your {to.name} account: recorded as a transfer ({debit.name})"[:300]
 
 
 def _suggest(db: Session, user: User, msg: BankMessage, parsed: ParsedBank, accounts: list[Account]) -> None:
@@ -411,6 +544,12 @@ def record_message(db: Session, user: User, sender: str | None, body: str, recei
         return msg, True
     try:
         parsed = parse_bank_message(body, sender, received.date())
+    except ToBeneficiary as e:
+        msg.reason = str(e)
+        db.flush()
+        _beneficiary_confirmed(db, user, msg, e)
+        db.flush()
+        return msg, True
     except NotATransaction as e:
         msg.reason = str(e)
         db.flush()
@@ -452,6 +591,12 @@ def record_message(db: Session, user: User, sender: str | None, body: str, recei
             db.flush()
             return msg, True
 
+    db.flush()
+    pair = _transfer_pair(db, user, msg, parsed, accounts)
+    if pair and pair[1] and _join_transfer(db, user, msg, pair[0], accounts):
+        db.flush()
+        return msg, True
+
     msg.status = MSG_PENDING
     twin = _twin_of(db, user, msg, parsed)
     if twin:
@@ -460,7 +605,9 @@ def record_message(db: Session, user: User, sender: str | None, body: str, recei
         if twin.status == MSG_PENDING and not (twin.reason and "may be the same" in twin.reason):
             twin.reason = _twin_reason(msg)
     else:
-        msg.reason = _missing(msg) or _possible_existing(db, user.id, parsed, msg.suggestion)
+        msg.reason = _missing(msg) or _possible_existing(db, user.id, parsed, msg.suggestion, msg.account_id)
+    if not msg.reason and pair:
+        msg.reason = _pair_hint(pair[0])
     if not msg.reason and user.autotrack_mode == MODE_AUTO:
         try:
             create_record(db, user, msg)
