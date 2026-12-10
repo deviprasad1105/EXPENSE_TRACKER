@@ -718,14 +718,17 @@ class HoldingOut(ORM):
 
 
 class PendingInvestment(BaseModel):
-    """A payment that looks like buying an investment, not yet added to the Investments page."""
+    """A payment that looks like buying an investment, not yet added to the Investments page; or (sale) money back
+    from one, not yet taken off the holding it came from."""
 
-    source: str  # EXPENSE or TRANSFER
+    source: str  # EXPENSE, TRANSFER or FUND (money received)
     id: int
     date: date
     amount: Decimal
     label: str
+    # Paid from, or (a sale) received in
     account: str | None
+    sale: bool = False
 
 
 class PendingInvestmentsOut(BaseModel):
@@ -734,12 +737,25 @@ class PendingInvestmentsOut(BaseModel):
 
 
 class InvestActionIn(BaseModel):
-    """ADD it to holding_id (with the units bought, if known), NEW holding, or SKIP (not an investment)."""
+    """ADD it to holding_id (with the units bought, if known), NEW holding, or SKIP (not an investment). Money back
+    from an investment: SELL it off holding_id (the units sold if known, or all of it), or SKIP (it was income)."""
 
-    action: Literal["ADD", "NEW", "SKIP"]
+    action: Literal["ADD", "NEW", "SELL", "SKIP"]
     holding_id: int | None = None
     units: Decimal | None = Field(default=None, gt=0, max_digits=20, decimal_places=8)
+    sold_all: bool = False
     holding: HoldingIn | None = None
+
+
+class SellIn(BaseModel):
+    """Sold or redeemed (part of) a holding: the money received goes into account_id (else the primary account), as
+    money received that isn't income."""
+
+    amount: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    units: Decimal | None = Field(default=None, gt=0, max_digits=20, decimal_places=8)
+    sold_all: bool = False
+    sold_on: date
+    account_id: int | None = None
 
 
 class InvestActionOut(BaseModel):

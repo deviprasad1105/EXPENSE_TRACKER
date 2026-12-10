@@ -421,6 +421,11 @@ export default function Dashboard() {
           <div>
             <span>Received</span>
             <b className="net-pos">{money(data.sections.funds.this_month)}</b>
+            {data.sections.funds.from_investments > 0 && (
+              <small title="Money back from investments you sold or redeemed: your own money, so it isn't counted as received">
+                + {money(data.sections.funds.from_investments)} from investments sold
+              </small>
+            )}
           </div>
           {mb ? (
             <div title="Brought forward + received - spent (including split bills and subscription charges)">

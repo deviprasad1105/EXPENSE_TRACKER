@@ -6,12 +6,14 @@ import SavingsOutlined from '@mui/icons-material/SavingsOutlined'
 import ShowChartRounded from '@mui/icons-material/ShowChartRounded'
 import TrendingDownRounded from '@mui/icons-material/TrendingDownRounded'
 import TrendingUpRounded from '@mui/icons-material/TrendingUpRounded'
-import api, { errorMessage, money, niceDate } from '../api'
+import api, { errorMessage, money, niceDate, todayISO } from '../api'
 import { useAuth } from '../auth'
 import { Alert, Msg, PageHeader, StatTile } from '../components/ui'
 import Modal from '../components/Modal'
 import { InvestDialog } from '../components/InvestPrompt'
 import { useRecordsChanged } from '../components/QuickAdd'
+import { AccountSelect, useAccounts } from '../components/Accounts'
+import DateInput from '../components/DateInput'
 import { KINDS, ONE } from '../investmentKinds'
 
 const UNIT = { GOLD: 'g', CRYPTO: '', STOCK: 'shares', MUTUAL_FUND: 'units', ETF: 'units' }
@@ -44,6 +46,7 @@ export default function Investments({ embedded = false }) {
   const canWrite = target?.writable !== false
   const [data, setData] = useState(null)
   const [editing, setEditing] = useState(null) // null, 'new' or a holding
+  const [selling, setSelling] = useState(null) // a holding being sold
   // What is folded away (everything is open by default): a holding's id (the lines under it), `t:KIND` (a type in the
   // breakdown), `g:KIND` (a type's section) and `alloc` (the breakdown). Remembered in this browser only.
   const [folded, setFolded] = useState(() => {
@@ -148,6 +151,7 @@ export default function Investments({ embedded = false }) {
           close={() => setEditing(null)}
         />
       )}
+      {selling && <SellForm h={selling} run={run} params={params} close={() => setSelling(null)} />}
 
       {data && (
         <div className="tiles">
@@ -190,7 +194,7 @@ export default function Investments({ embedded = false }) {
               <FoldButton open={!folded.pending} onClick={() => tree.toggle('pending')} />
               Waiting to be added <span className="muted">· {pending.items.length}</span>
             </h3>
-            <span className="hint">Payments since {niceDate(pending.since)} that look like buying an investment</span>
+            <span className="hint">Since {niceDate(pending.since)}: payments that look like buying an investment, and money that looks like it came back from one</span>
           </div>
           {!folded.pending &&
             pending.items.map((p) => (
@@ -198,22 +202,31 @@ export default function Investments({ embedded = false }) {
                 <div className="inv-pending-what">
                   <div>{p.label}</div>
                   <div className="hint">
+                    {p.sale ? 'Sold / redeemed · ' : ''}
                     {niceDate(p.date)}
-                    {p.account ? ` · from ${p.account}` : ''}
+                    {p.account ? ` · ${p.sale ? 'into' : 'from'} ${p.account}` : ''}
                     {p.source === 'TRANSFER' ? ' · transfer' : ''}
                   </div>
                 </div>
-                <span className="strong inv-pending-amount">{money(p.amount)}</span>
+                <span className={`strong inv-pending-amount ${p.sale ? 'inv-up' : ''}`}>
+                  {p.sale ? '+' : ''}
+                  {money(p.amount)}
+                </span>
                 {canWrite && (
                   <>
                     <button className="btn small" onClick={() => setAdding(p)}>
-                      Add…
+                      {p.sale ? 'Take off…' : 'Add…'}
                     </button>
                     <button
                       className="btn ghost small"
-                      onClick={() => run(() => api.post(`/investments/pending/${p.source.toLowerCase()}/${p.id}`, { action: 'SKIP' }), 'Marked as not an investment.')}
+                      onClick={() =>
+                        run(
+                          () => api.post(`/investments/pending/${p.source.toLowerCase()}/${p.id}`, { action: 'SKIP' }),
+                          p.sale ? 'Marked as not from an investment: it counts as money received.' : 'Marked as not an investment.',
+                        )
+                      }
                     >
-                      Not an investment
+                      {p.sale ? 'Not from an investment' : 'Not an investment'}
                     </button>
                   </>
                 )}
@@ -302,7 +315,7 @@ export default function Investments({ embedded = false }) {
       )}
 
       {data?.groups.map((g) => (
-        <Group key={g.kind} id={`g:${g.kind}`} title={KINDS[g.kind]} g={g} rows={held.filter((h) => h.kind === g.kind)} tree={tree} canWrite={canWrite} setEditing={setEditing} run={run} />
+        <Group key={g.kind} id={`g:${g.kind}`} title={KINDS[g.kind]} g={g} rows={held.filter((h) => h.kind === g.kind)} tree={tree} canWrite={canWrite} setEditing={setEditing} setSelling={setSelling} run={run} />
       ))}
       {sold.length > 0 && <Group id="g:SOLD" title="Sold" rows={sold} tree={tree} canWrite={canWrite} setEditing={setEditing} run={run} />}
     </div>
@@ -319,7 +332,7 @@ function FoldButton({ open, onClick }) {
   )
 }
 
-function Group({ id, title, g, rows, tree, canWrite, setEditing, run }) {
+function Group({ id, title, g, rows, tree, canWrite, setEditing, setSelling, run }) {
   const { kids, folded, toggle } = tree
   // Each top-level row, then (unless folded) the lines under it
   const lines = rows.flatMap((h) => [{ h, child: false }, ...(folded[h.id] ? [] : (kids[h.id] || []).map((c) => ({ h: c, child: true })))])
@@ -332,6 +345,11 @@ function Group({ id, title, g, rows, tree, canWrite, setEditing, run }) {
   const actions = (h) =>
     canWrite && (
       <>
+        {h.is_active && setSelling && (
+          <button className="btn ghost small" onClick={() => setSelling(h)} title="Sold or redeemed some or all of it">
+            Sell
+          </button>
+        )}
         <button className="btn ghost small" onClick={() => setEditing(h)}>
           Edit
         </button>
@@ -549,6 +567,74 @@ function HoldingForm({ h, parents, run, params, close }) {
         </div>
       </div>
     </form>
+    </Modal>
+  )
+}
+
+/** Sold or redeemed (part of) a holding: the money goes into an account, not counted as received, and the holding
+ * goes down (or moves to Sold). */
+function SellForm({ h, run, params, close }) {
+  const accounts = useAccounts().filter((a) => a.kind !== 'INVESTMENT')
+  const [f, setF] = useState({ amount: '', units: '', sold_on: todayISO(), all: false })
+  const [accountId, setAccountId] = useState(undefined)
+  const [err, setErr] = useState(null)
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
+  const unitLabel = h.kind === 'GOLD' ? 'Grams' : 'Units'
+  const submit = async (e) => {
+    e.preventDefault()
+    setErr(null)
+    const body = { amount: Number(f.amount), units: f.all || !f.units ? null : f.units, sold_all: f.all, sold_on: f.sold_on, account_id: accountId ?? null }
+    const ok = await run(
+      () => api.post(`/investments/${h.id}/sell`, body, { params }),
+      `${money(body.amount)} from ${h.name} recorded${f.all ? '; it is now under Sold' : ''}.`,
+      setErr,
+    )
+    if (ok) close()
+  }
+  return (
+    <Modal
+      title={`Sell ${h.name}`}
+      subtitle="The money is recorded as received in your account, but not counted as income: it was your own money. The holding goes down by what you sold."
+      onClose={close}
+    >
+      <form onSubmit={submit}>
+        {err && <Alert type="error">{err}</Alert>}
+        <div className="form-grid">
+          <div>
+            <label>Amount received</label>
+            <input type="number" min="0.01" step="0.01" value={f.amount} onChange={set('amount')} required autoFocus />
+          </div>
+          <div>
+            <label>Date</label>
+            <DateInput value={f.sold_on} onChange={set('sold_on')} required />
+          </div>
+          <div>
+            <label>{unitLabel} sold</label>
+            <input type="number" min="0" step="any" value={f.all ? '' : f.units} disabled={f.all} onChange={set('units')} placeholder={h.units != null ? `of ${Number(h.units).toLocaleString('en-IN', { maximumFractionDigits: 8 })}` : 'If you know'} />
+          </div>
+          <AccountSelect accounts={accounts} value={accountId} onChange={setAccountId} label="Received in" />
+          <div style={{ gridColumn: '1 / -1' }}>
+            <label className="row-between" style={{ justifyContent: 'flex-start' }}>
+              <span className="switch">
+                <input type="checkbox" checked={f.all} onChange={(e) => setF({ ...f, all: e.target.checked })} />
+                <span />
+              </span>
+              Sold all of it
+            </label>
+            <span className="hint">
+              {f.all
+                ? 'It moves to Sold, keeping its last figures.'
+                : `${unitLabel} go down by what you sold, the amount invested by the same share, and the current value by what you received.`}
+            </span>
+          </div>
+          <div className="form-actions">
+            <button type="button" className="btn ghost" onClick={close}>
+              Cancel
+            </button>
+            <button className="btn">Record sale</button>
+          </div>
+        </div>
+      </form>
     </Modal>
   )
 }

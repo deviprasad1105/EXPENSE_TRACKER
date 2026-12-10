@@ -89,7 +89,11 @@ def test_new_holding_skip_and_transfers_to_an_investment_account(client, make_us
     assert back.status_code == 201
     eid = _expense(client, h, "SIP", "Mutual funds", amount="1000")
     items = _pending(client, h)["items"]
-    assert {(p["source"], p["id"]) for p in items} == {("TRANSFER", t), ("EXPENSE", eid)}
+    # Money taken back out of the investment account waits too, as a sale
+    assert {(p["source"], p["id"], p["sale"]) for p in items} == {("TRANSFER", t, False), ("EXPENSE", eid, False),
+                                                                   ("TRANSFER", back.json()["id"], True)}
+    items = [p for p in items if not p["sale"]]
+    _settle(client, h, "transfer", back.json()["id"], action="SKIP")
     assert next(p for p in items if p["source"] == "TRANSFER")["label"] == "Sent to Zerodha"
     assert _pending(client, h, transfer_ids=str(t))["items"][0]["account"] == "Axis"
 

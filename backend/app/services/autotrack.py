@@ -39,6 +39,7 @@ from .bank_sms import (
 )
 from .budgets import check_budgets
 from .cards import SRC_SMS, save_bill
+from .investments import SALE_CATEGORY
 
 MODE_REVIEW, MODE_AUTO = "REVIEW", "AUTO"
 SUG_EXPENSE, SUG_INCOME, SUG_TRANSFER = "EXPENSE", "INCOME", "TRANSFER"
@@ -376,7 +377,11 @@ def _suggest(db: Session, user: User, msg: BankMessage, parsed: ParsedBank, acco
         msg.category = "Cash withdrawal" if parsed.channel == CH_ATM else guess_category(parsed.party or parsed.bank)
     else:
         msg.suggestion = SUG_INCOME
-        msg.category = None
+        # Money back from an investment: recorded as an investment sale, which waits on the Investments page to be
+        # taken off the holding it came from, and isn't counted as income
+        msg.category = SALE_CATEGORY if parsed.investment_sale else None
+        if parsed.investment_sale and not parsed.party:
+            msg.name = SALE_CATEGORY
 
 
 def _missing(msg: BankMessage) -> str | None:
@@ -691,7 +696,8 @@ def create_record(db: Session, user: User, msg: BankMessage) -> None:
         row = Fund(user_id=user.id, fund_date=msg.txn_date, amount=msg.amount, source=name, note=note, account_id=msg.account_id)
         row.origin = "SMS"
         label_new(db, row)
-        row.category = row.category or "Money received"  # the alias's income category, else just money received
+        # The alias's income category, else an investment sale's, else just money received
+        row.category = row.category or (SALE_CATEGORY if msg.category == SALE_CATEGORY else "Money received")
         db.add(row)
         db.flush()
         msg.fund_id, msg.name = row.id, row.source
