@@ -74,6 +74,8 @@ _PROMO = re.compile(
 _DEBIT = re.compile(
     r"\b(debited|debit(?:ed)?\s+(?:by|for|with)|dr\.?\s+from|spent|withdrawn|withdrawal|paid|sent(?!\s+you)|purchase|used\s+(?:for|at)|txn\s+of"
     r"|transaction\s+of|transferred\s+to|payment\s+(?:of|to|for)|charged|deducted|auto[\s-]?debit|autopay|mandate\s+executed"
+    # "NACH debit towards FIN NJ INDIA INVEST for INR 5,000.00 … has been successfully processed" (Axis)
+    r"|(?:nach|ecs|ach)\s+debit|debit\s+towards"
     # UPI apps: "Your ₹10 payment to X", "₹1 Payment Successful", "Payment completed"
     r"|(?:rs\.?|inr|₹)\s*[\d,.]+\s+payment|payment\s+(?:is\s+|was\s+|has\s+been\s+)?(?:successful|completed|done))\b", re.I)
 _CREDIT = re.compile(r"\b(credited|received|deposited|refund(?:ed)?|reversed|reversal|cashback\s+of|added\s+to\s+your|sent\s+you)\b", re.I)
@@ -81,6 +83,16 @@ _CREDIT = re.compile(r"\b(credited|received|deposited|refund(?:ed)?|reversed|rev
 _LEADING = re.compile(r"^(debit|credit)\s+(?:of\s+)?(?:rs\.?|inr|₹)", re.I)
 # The sender's bank confirming a transfer reached the payee ("Your NEFT txn … is credited to beneficiary RAVI, A/c no.
 # XX9911"): the money went out in the debit message already; the account named is the payee's, not the user's
+# Money back from an investment (a mutual fund redeemed, shares sold): the narration names the exchange that paid
+# ("Ref: NEFT/HDFCH01466256667/NSE"), the registrar or the word itself. Not dividends or interest: those are income.
+_INVESTMENT_SALE = re.compile(
+    r"\b(?:neft|rtgs|imps)/\s*(?:[A-Za-z]{1,4}/)?\s*[A-Za-z0-9]{6,22}/\s*(?:nse|bse|iccl|nsccl)\b"
+    r"|\b(?:redemption|redeem(?:ed)?|swp|systematic\s+withdrawal|sale\s+proceeds|nse\s+clearing|indian\s+clearing"
+    r"|iccl|nsccl|mutual\s+funds?|cams|kfin(?:tech)?)\b", re.I)
+_NOT_A_SALE = re.compile(r"\b(dividend|div|interest|int\.?\s+pd|bonus|refund|cashback|salary)\b", re.I)
+# The fund house's or platform's own note that a redemption was paid ("…redemption of Rs 10,058.09 has been processed
+# and paid to your bank"): the bank's credit message records the money, so this one would count it twice
+_REDEMPTION_NOTE = re.compile(r"\b(redemption|redeem(?:ed)?|swp|systematic\s+withdrawal)\b", re.I)
 _TO_BENEFICIARY = re.compile(r"\bcredited\s+to\s+(?:the\s+)?beneficiary\b|\bbeneficiary\b.{0,60}\bcredited\b", re.I)
 _LAST4 = re.compile(
     r"(?:a/?c|acct|account|card|ac)\s*(?:no\.?|number|num)?\s*(?:ending(?:\s+(?:with|in))?)?\s*[:#-]?\s*[*xX.\s]*(\d{3,6})\b"
@@ -200,6 +212,8 @@ class ParsedBank:
     card_name: str | None = None
     # Money put into a wallet (Milkbasket, Paytm, FASTag): paid from the user's bank, though the wallet says "credited"
     wallet_topup: bool = False
+    # Money back from an investment (a fund redeemed, shares sold): received, but not income
+    investment_sale: bool = False
     tags: list[str] = field(default_factory=list)
 
     @property
@@ -383,6 +397,8 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
     if _COD.search(flat) and not re.search(r"\b(debited|credited|spent|withdrawn)\b", flat, re.I):
         raise NotATransaction("Cash on delivery: nothing was paid from an account")
     bank = bank_for_sender(sender)
+    if _REDEMPTION_NOTE.search(flat) and sender and looks_like_bank_sender(sender) and not bank:
+        raise NotATransaction("The fund's note that a redemption was paid: your bank's credit message records the money")
     pay_later_spend = bool(_PAY_LATER.search(flat) and _PAY_LATER_SPEND.search(flat))
     debit, credit = _DEBIT.search(flat) or pay_later_spend or (ipo and _IPO_TAKEN.search(flat)), _CREDIT.search(flat)
     if lead := _LEADING.search(flat):
@@ -490,6 +506,8 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
         or (channel != CH_CARD_BILL and (bool(re.search(r"\bcredit\s*card\b", flat, re.I)) or pay_later_spend)),
         card_name=(_clean_party(_FOOTER.split(upi_payee.group(1), 1)[0]) if pays_pay_later else _card_name(flat))
         if channel == CH_CARD_BILL else None,
+        investment_sale=direction == CREDIT and channel != CH_CARD_BILL and bool(_INVESTMENT_SALE.search(flat))
+        and not _NOT_A_SALE.search(flat),
     )
 
 

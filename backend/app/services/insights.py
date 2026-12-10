@@ -20,6 +20,7 @@ from ..models import (
     SubscriptionCharge,
 )
 from .budgets import label, month_bounds, status_of
+from .investments import sale_fund_ids
 from .splits import member_totals
 from .subscriptions import monthly_cost
 
@@ -73,8 +74,13 @@ def build(db: Session, user_id: int, today: date, month: date | None = None) -> 
         .where(SplitMember.user_id == user_id, SplitBill.bill_date >= first, SplitBill.bill_date < month_end)
     ).all()
     funds = db.execute(
-        select(Fund.fund_date, Fund.amount).where(Fund.user_id == user_id, Fund.fund_date >= first, Fund.fund_date < month_end)
+        select(Fund.id, Fund.fund_date, Fund.amount, Fund.category)
+        .where(Fund.user_id == user_id, Fund.fund_date >= first, Fund.fund_date < month_end)
     ).all()
+    # Money back from an investment (a fund redeemed, shares sold) is the user's own money, not income: left out of
+    # what was received, and shown on its own
+    sales = sale_fund_ids(db, user_id, [(f.id, f.category) for f in funds])
+    sold_now = Decimal(0)
 
     # Subscription charges logged as expenses are counted once, under subscriptions
     logged = {c.expense_id for c in charges if c.expense_id}
@@ -104,6 +110,10 @@ def build(db: Session, user_id: int, today: date, month: date | None = None) -> 
         add("splits", s.bill_date, s.amount)
         cats[s.bill_date.replace(day=1)]["Split bills"] += Decimal(s.amount)
     for f in funds:
+        if f.id in sales:
+            if f.fund_date.replace(day=1) == this_month:
+                sold_now += Decimal(f.amount)
+            continue
         add("funds", f.fund_date, f.amount)
 
     def total(row):
@@ -134,6 +144,7 @@ def build(db: Session, user_id: int, today: date, month: date | None = None) -> 
             # Compared with the average prorated to today, since the month isn't over
             "vs_avg": _pct(cur[s], avg * today.day / days_in_month),
         }
+    sections["funds"]["from_investments"] = _f(sold_now)
     spent_now = total(cur)
     spent_last_td = total(to_date[last])
     avg_total = sum((total(month[k]) for k in previous), Decimal(0)) / MONTHS

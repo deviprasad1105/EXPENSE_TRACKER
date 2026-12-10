@@ -97,7 +97,8 @@ export default function QuickAdd({ onClose }) {
           account_id: accountId ?? null,
         }, { params })
       } else {
-        await api.post('/funds', { fund_date: day, amount: Number(amount), source: what.trim() || source, category: source, account_id: accountId ?? null }, { params })
+        const f = await api.post('/funds', { fund_date: day, amount: Number(amount), source: what.trim() || source, category: source, account_id: accountId ?? null }, { params })
+        if (f.data?.id) window.dispatchEvent(new CustomEvent('investment-check', { detail: { fundIds: [f.data.id] } }))
       }
       announceChange()
       // A SIP / money sent to a broker: ask whether to add it to an investment

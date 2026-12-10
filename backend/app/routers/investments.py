@@ -16,12 +16,14 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..deps import get_current_user, resolve_target
-from ..models import Account, Holding, InvestmentLink, User
+from ..accounting.engine import get_books, is_locked
+from ..models import Account, Fund, Holding, InvestmentLink, User
 from ..schemas import (
     HOLDING_KINDS, HoldingGroup, HoldingIn, HoldingOut, InvestActionIn, InvestActionOut, InvestmentsOut, PendingInvestmentsOut,
+    SellIn,
 )
 from ..services import investments as inv
-from ..services.accounts import balances
+from ..services.accounts import balances, resolve_account
 from ..timeutil import today_local
 
 router = APIRouter(prefix="/api/investments", tags=["investments"])
@@ -147,20 +149,23 @@ def _ids(text: str | None) -> list[int] | None:
 
 @router.get("/pending", response_model=PendingInvestmentsOut)
 def list_pending(user_id: int | None = None, expense_ids: str | None = None, transfer_ids: str | None = None,
-                 viewer: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Expenses that look like buying an investment and transfers into an Investment account, not yet added or skipped,
-    after the holdings' latest valuation date. With expense_ids / transfer_ids: only those (what was just saved)."""
+                 fund_ids: str | None = None, viewer: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Expenses that look like buying an investment and transfers into an Investment account, not yet added or skipped;
+    and money back from investments (money received naming one, transfers out of an Investment account) not yet taken
+    off a holding; after the holdings' latest valuation date. With expense_ids / transfer_ids / fund_ids: only those
+    (what was just saved)."""
     target = resolve_target(db, viewer, user_id)
-    since, items = inv.pending(db, target.user.id, today_local(), _ids(expense_ids), _ids(transfer_ids))
+    since, items = inv.pending(db, target.user.id, today_local(), _ids(expense_ids), _ids(transfer_ids), _ids(fund_ids))
     return PendingInvestmentsOut(since=since, items=items)
 
 
 @router.post("/pending/{source}/{source_id}", response_model=InvestActionOut)
 def settle_pending(source: str, source_id: int, data: InvestActionIn, viewer: User = Depends(get_current_user),
                    db: Session = Depends(get_db)):
-    """Add a payment to a holding (ADD), as a new holding (NEW), or mark it as not an investment (SKIP)."""
+    """Add a payment to a holding (ADD), as a new holding (NEW), or mark it as not an investment (SKIP). Money back
+    from an investment: take it off a holding (SELL), or mark it as not from one (SKIP)."""
     source = source.upper()
-    if source not in (inv.SRC_EXPENSE, inv.SRC_TRANSFER):
+    if source not in (inv.SRC_EXPENSE, inv.SRC_TRANSFER, inv.SRC_FUND):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Payment not found")
     found = inv.find_payment(db, source, source_id)
     if not found:
@@ -171,8 +176,17 @@ def settle_pending(source: str, source_id: int, data: InvestActionIn, viewer: Us
                                                  InvestmentLink.source_id == source_id)) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "This payment has already been dealt with")
 
+    sale = inv.is_sale(db, source, source_id)
+    if data.action != "SKIP" and (data.action == "SELL") != sale:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Money received is taken off an investment, not added to one"
+                            if sale else "A payment is added to an investment, not taken off one")
     holding = None
-    if data.action == "ADD":
+    if data.action == "SELL":
+        holding = db.get(Holding, data.holding_id) if data.holding_id else None
+        if not holding or holding.user_id != owner:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose the investment it came from")
+        inv.sell(db, holding, amount, data.units, data.sold_all, day)
+    elif data.action == "ADD":
         holding = db.get(Holding, data.holding_id) if data.holding_id else None
         if not holding or holding.user_id != owner:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose the investment to add it to")
@@ -193,3 +207,25 @@ def settle_pending(source: str, source_id: int, data: InvestActionIn, viewer: Us
                           holding_id=holding.id if holding else None))
     db.commit()
     return InvestActionOut(holding=holding_out(holding) if holding else None)
+
+
+# ---------- selling ----------
+@router.post("/{holding_id}/sell", response_model=InvestActionOut, status_code=201)
+def sell_holding(holding_id: int, data: SellIn, viewer: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Sold or redeemed (part of) a holding: the money is recorded as received in the account (an investment sale,
+    which isn't counted as income) and taken off the holding."""
+    h = _holding(db, viewer, holding_id)
+    if not h.is_active:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{h.name} is already sold")
+    if is_locked(get_books(db, h.user_id), data.sold_on):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Your books are locked for {data.sold_on:%d %b %Y}")
+    account_id = resolve_account(db, h.user_id, data.account_id)
+    fund = Fund(user_id=h.user_id, fund_date=data.sold_on, amount=data.amount, source=f"Sold {h.name}"[:100],
+                category=inv.SALE_CATEGORY, account_id=account_id,
+                note=(f"{data.units.normalize():f} units" if data.units else None))
+    db.add(fund)
+    db.flush()
+    inv.sell(db, h, data.amount, data.units, data.sold_all, data.sold_on)
+    db.add(InvestmentLink(user_id=h.user_id, source=inv.SRC_FUND, source_id=fund.id, amount=data.amount, holding_id=h.id))
+    db.commit()
+    return InvestActionOut(holding=holding_out(h))

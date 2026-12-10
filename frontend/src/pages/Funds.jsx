@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { ArrowDownCircle, ArrowUpCircle, Plus, Trash2, Wallet } from 'lucide-react'
 import api, { errorMessage, money, niceDate, todayISO } from '../api'
 import { useRecordsChanged } from '../components/QuickAdd'
+import { checkInvestments } from '../components/InvestPrompt'
 import { useAuth } from '../auth'
 import { AccountSelect, accountLabel, useAccounts } from '../components/Accounts'
 import ReadOnlyNotice from '../components/ReadOnlyNotice'
@@ -39,7 +40,9 @@ export default function Funds() {
     e.preventDefault()
     try {
       const source = form.source.trim() || form.category
-      await api.post('/funds', { ...form, source, amount: Number(form.amount), note: form.note || null, account_id: accountId ?? null }, { params })
+      const r = await api.post('/funds', { ...form, source, amount: Number(form.amount), note: form.note || null, account_id: accountId ?? null }, { params })
+      // Money back from a fund or shares sold: ask which investment it came from
+      if (r.data?.id) checkInvestments({ fundIds: [r.data.id] })
       setVersion((v) => v + 1)
       setForm({ ...form, amount: '', source: '', note: '' })
       setMsg({ type: 'ok', text: 'Funds added' })
