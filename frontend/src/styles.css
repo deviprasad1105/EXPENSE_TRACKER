@@ -518,7 +518,9 @@ img.logo { object-fit: contain; border-radius: 22%; background: none; }
 .icon-btn.ghost:hover { background: var(--surface-2); color: var(--text); }
 
 .donut { position: relative; }
-.donut-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; pointer-events: none; }
+.donut-center { position: absolute; inset: 0; z-index: 1; display: grid; place-content: center; text-align: center; pointer-events: none; }
+/* The hover box goes over the total in the middle, not under it */
+.donut .recharts-tooltip-wrapper { z-index: 2; }
 .donut-center span { font-size: 12px; color: var(--muted); }
 .donut-center b { font-size: 18px; font-variant-numeric: tabular-nums; }
 .legend-list { margin-top: 12px; display: grid; gap: 2px; }
