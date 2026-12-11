@@ -9,7 +9,6 @@ import Register from './pages/Register'
 import Dashboard from './pages/Dashboard'
 import DailyEntry from './pages/DailyEntry'
 import Expenses from './pages/Expenses'
-import DailyItems from './pages/DailyItems'
 import Funds from './pages/Funds'
 import Reports from './pages/Reports'
 import Sharing from './pages/Sharing'
@@ -107,7 +106,8 @@ export default function App() {
         <Route index element={<Feature name="expense"><Dashboard /></Feature>} />
         <Route path="daily" element={<Feature name="expense"><DailyEntry /></Feature>} />
         <Route path="expenses" element={<Feature name="expense"><Expenses /></Feature>} />
-        <Route path="items" element={<Feature name="expense"><DailyItems /></Feature>} />
+        {/* Daily items are managed on Daily Entry now: the old page's address opens them there */}
+        <Route path="items" element={<Navigate to="/daily?manage=1" replace />} />
         <Route path="funds" element={<Feature name="expense"><Funds /></Feature>} />
         <Route path="cards" element={<Feature name="expense"><CreditCards /></Feature>} />
         <Route path="investments" element={<Navigate to="/accounting/reports?r=investments" replace />} />
