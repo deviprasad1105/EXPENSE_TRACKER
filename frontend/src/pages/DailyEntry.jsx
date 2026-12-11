@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { checkInvestments } from '../components/InvestPrompt'
-import { Link } from 'react-router-dom'
-import { CheckCircle2, Plus, X } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { CheckCircle2, Plus, Star, X } from 'lucide-react'
 import api, { errorMessage, money, niceDate, todayISO } from '../api'
 import { useRecordsChanged } from '../components/QuickAdd'
 import { useAuth } from '../auth'
@@ -9,8 +9,19 @@ import { AccountSelect, accountLabel, useAccounts } from '../components/Accounts
 import ReadOnlyNotice from '../components/ReadOnlyNotice'
 import { EmptyRow, Msg, PageHeader } from '../components/ui'
 import DateInput from '../components/DateInput'
+import DailyItemsManager from '../components/DailyItemsManager'
 
 const emptyExtra = () => ({ item_name: '', category: 'General', quantity: 1, amount: '', note: '' })
+const sameName = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase()
+
+// Where a saved expense came from, shown beside it: everything recorded on the day is listed, not only Daily Entry's
+function sourceOf(e) {
+  if (e.daily_item_id) return ['Daily item', 'ok']
+  if (e.is_extra) return ['Extra', '']
+  if (e.origin === 'UPI') return ['UPI', 'info']
+  if (e.origin === 'SMS') return ['Auto-tracked', 'info']
+  return ['Added', '']
+}
 
 export default function DailyEntry() {
   const { params, target } = useAuth()
@@ -23,22 +34,34 @@ export default function DailyEntry() {
   const [accountId, setAccountId] = useState(undefined)
   const [accountsVersion, setAccountsVersion] = useState(0)
   const accounts = useAccounts(accountsVersion)
+  const [allItems, setAllItems] = useState([])
+  // The daily items pop-up (it was its own page, /items, which now opens it here)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [managing, setManaging] = useState(searchParams.get('manage') === '1')
+  const closeManager = useCallback(() => {
+    setManaging(false)
+    if (searchParams.has('manage')) setSearchParams({}, { replace: true })
+  }, [searchParams, setSearchParams])
 
   const load = useCallback(async () => {
     const [items, existing, cats] = await Promise.all([
-      api.get('/daily-items', { params: { ...params, active_only: true } }),
+      api.get('/daily-items', { params }),
       api.get('/expenses', { params: { ...params, start: day, end: day } }),
       api.get('/expenses/categories', { params }),
     ])
     const savedItemIds = new Set(existing.data.map((e) => e.daily_item_id).filter(Boolean))
+    // Already recorded on the day: saved from this item, or an expense of the same name (e.g. the auto-tracked
+    // payment an item was made from), so it isn't saved twice
+    const isSaved = (it) => savedItemIds.has(it.id) || existing.data.some((e) => !e.daily_item_id && sameName(e.item_name, it.name))
+    setAllItems(items.data)
     setRows(
-      items.data.map((it) => ({
+      items.data.filter((it) => it.is_active).map((it) => ({
         ...it,
-        include: !savedItemIds.has(it.id),
+        include: !isSaved(it),
         quantity: it.default_quantity,
         unit: Number(it.default_amount),
         amount: Number(it.default_amount) * it.default_quantity,
-        alreadySaved: savedItemIds.has(it.id),
+        alreadySaved: isSaved(it),
       })),
     )
     setSaved(existing.data)
@@ -103,7 +126,26 @@ export default function DailyEntry() {
     }
   }
 
+  // An expense already recorded becomes a daily item: its name, category, quantity and price per unit
+  const makeDaily = async (e) => {
+    const unit = Math.round((Number(e.amount) / (e.quantity || 1)) * 100) / 100
+    if (!window.confirm(`Add "${e.item_name}" (${money(unit)} each) to your daily items?\n\nDaily Entry will then fill it in for you every day.`)) return
+    try {
+      await api.post(
+        '/daily-items',
+        { name: e.item_name.slice(0, 100), category: (e.category || 'General').slice(0, 50), default_amount: unit, default_quantity: e.quantity || 1, is_constant: true, is_active: true, sort_order: 0 },
+        { params },
+      )
+      setMsg({ type: 'ok', text: `"${e.item_name}" is now a daily item.` })
+      await load()
+    } catch (err) {
+      setMsg({ type: 'error', text: errorMessage(err) })
+    }
+  }
+  const isDailyItem = (e) => e.daily_item_id || allItems.some((it) => sameName(it.name, e.item_name))
+
   const ro = !target?.writable
+  const nothingToSave = !selected.length && !validExtras.length
   const savedTotal = saved.reduce((s, e) => s + Number(e.amount), 0)
 
   return (
@@ -114,6 +156,7 @@ export default function DailyEntry() {
       </PageHeader>
       <ReadOnlyNotice />
       <Msg msg={msg} />
+      {managing && <DailyItemsManager onClose={closeManager} onChanged={() => load().catch(() => {})} />}
 
       {!ro && (
         <>
@@ -123,9 +166,9 @@ export default function DailyEntry() {
                 <h3>Daily items</h3>
                 <p>Untick anything you didn’t buy on this day.</p>
               </div>
-              <Link to="/items" className="btn secondary small">
+              <button className="btn secondary small" onClick={() => setManaging(true)}>
                 Manage items
-              </Link>
+              </button>
             </div>
             <div className="table-wrap" style={{ marginTop: 12 }}>
               <table className="table">
@@ -166,7 +209,9 @@ export default function DailyEntry() {
                   ))}
                   {!rows.length && (
                     <EmptyRow cols={6}>
-                      You have no daily items yet. <Link to="/items">Set up your daily items</Link> such as cigarettes, chocolate or food.
+                      You have no daily items yet.{' '}
+                      <button className="link-btn" onClick={() => setManaging(true)}>Set up your daily items</button> such as chai, milk or
+                      your bus fare, or use Make daily on something you already recorded below.
                     </EmptyRow>
                   )}
                 </tbody>
@@ -210,10 +255,15 @@ export default function DailyEntry() {
             </div>
             <div className="filters" style={{ alignItems: 'flex-end' }}>
             <AccountSelect accounts={accounts} value={accountId} onChange={setAccountId} />
-            <button className="btn" onClick={save} disabled={!selected.length && !validExtras.length}>
+            <button className="btn" onClick={save} disabled={nothingToSave}>
               <CheckCircle2 size={16} /> Confirm &amp; Save
             </button>
             </div>
+            {nothingToSave && (
+              <p className="muted small" style={{ margin: '8px 0 0', flexBasis: '100%', textAlign: 'right' }}>
+                Nothing new to save: tick a daily item or add an extra item.
+              </p>
+            )}
           </div>
         </>
       )}
@@ -221,11 +271,17 @@ export default function DailyEntry() {
       <div className="card flush">
         <div className="card-head">
           <div>
-            <h3>Saved for {niceDate(day, { relative: true, weekday: true })}</h3>
+            <h3>All expenses · {niceDate(day, { relative: true, weekday: true })}</h3>
             <p>
-              {money(savedTotal)} in {saved.length} entries. To edit or delete one, go to <Link to="/expenses">Expenses</Link>.
+              {money(savedTotal)} in {saved.length} entries, however they were recorded. To edit or delete one, go to{' '}
+              <Link to="/expenses">Expenses</Link>.
             </p>
           </div>
+          {ro && (
+            <button className="btn secondary small" onClick={() => setManaging(true)}>
+              Daily items
+            </button>
+          )}
         </div>
         <div className="table-wrap" style={{ marginTop: 12 }}>
           <table className="table">
@@ -233,22 +289,37 @@ export default function DailyEntry() {
               <tr>
                 <th>Item</th>
                 <th>Category</th>
+                <th>From</th>
                 <th className="num">Qty</th>
                 <th className="num">Amount</th>
+                {!ro && <th></th>}
               </tr>
             </thead>
             <tbody>
-              {saved.map((e) => (
-                <tr key={e.id}>
-                  <td className="strong">
-                    {e.item_name} {e.is_extra && <span className="badge">extra</span>}
-                  </td>
-                  <td>{e.category}</td>
-                  <td className="num">{e.quantity}</td>
-                  <td className="num strong">{money(e.amount)}</td>
-                </tr>
-              ))}
-              {!saved.length && <EmptyRow cols={4}>Nothing saved for this day yet.</EmptyRow>}
+              {saved.map((e) => {
+                const [from, tone] = sourceOf(e)
+                return (
+                  <tr key={e.id}>
+                    <td className="strong">{e.item_name}</td>
+                    <td>{e.category}</td>
+                    <td>
+                      <span className={`badge ${tone}`}>{from}</span>
+                    </td>
+                    <td className="num">{e.quantity}</td>
+                    <td className="num strong">{money(e.amount)}</td>
+                    {!ro && (
+                      <td className="num">
+                        {!isDailyItem(e) && (
+                          <button className="btn ghost small" title="Make it a daily item" onClick={() => makeDaily(e)}>
+                            <Star size={14} /> Make daily
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                )
+              })}
+              {!saved.length && <EmptyRow cols={ro ? 5 : 6}>Nothing recorded for this day yet.</EmptyRow>}
             </tbody>
           </table>
         </div>

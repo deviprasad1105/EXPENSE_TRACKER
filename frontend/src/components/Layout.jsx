@@ -10,7 +10,6 @@ import CreditCardOutlined from '@mui/icons-material/CreditCardOutlined'
 import AutoAwesomeOutlined from '@mui/icons-material/AutoAwesomeOutlined'
 import BusinessOutlined from '@mui/icons-material/BusinessOutlined'
 import CallSplitOutlined from '@mui/icons-material/CallSplitOutlined'
-import ChecklistOutlined from '@mui/icons-material/ChecklistOutlined'
 import DarkModeOutlined from '@mui/icons-material/DarkModeOutlined'
 import EditCalendarOutlined from '@mui/icons-material/EditCalendarOutlined'
 import EventRepeatOutlined from '@mui/icons-material/EventRepeatOutlined'
@@ -273,7 +272,6 @@ export default function Layout() {
       title: 'Manage',
       items: expense
         ? [
-            ['/items', 'My Daily Items', ChecklistOutlined, 'nav-items'],
             ['/funds', 'Balance', AccountBalanceWalletOutlined, 'nav-funds'],
             ['/cards', 'Credit Cards', CreditCardOutlined, 'nav-cards'],
             ['/reports', 'Reports', AssessmentOutlined, 'nav-reports'],

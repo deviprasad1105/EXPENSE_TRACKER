@@ -16,7 +16,6 @@ export class AppShell extends BasePage {
     this.upiTrackerLink = this.page.locator('[data-tour="nav-upi"]')
     this.splitBillsLink = this.page.locator('[data-tour="nav-splits"]')
     this.billsAndSubscriptionsLink = this.page.locator('[data-tour="nav-subscriptions"]')
-    this.myDailyItemsLink = this.page.locator('[data-tour="nav-items"]')
     this.balanceLink = this.page.locator('[data-tour="nav-funds"]')
     this.creditCardsLink = this.page.locator('[data-tour="nav-cards"]')
     this.reportsLink = this.page.locator('[data-tour="nav-reports"]')

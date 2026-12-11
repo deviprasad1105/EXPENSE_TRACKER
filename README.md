@@ -158,11 +158,13 @@ needed.
 
 ## Features
 
-- **Daily items** (*My Daily Items*): the things you buy every day (cigarette, chocolate, food…).
+- **Daily items** (*Manage items* on Daily Entry): the things you buy every day (cigarette, chocolate, food…).
   **Constant** items have a fixed unit price (only the quantity changes). **Custom** items let you change the
-  amount every day. Items can be disabled without losing history.
+  amount every day. Items can be disabled without losing history. **Make daily** on any expense already recorded
+  that day (auto-tracked, UPI, typed in) turns it into a daily item.
 - **Daily entry**: your daily items are pre-filled for the chosen date. Untick, adjust, add **extra items**, then
-  **Confirm & Save**. Future dates are rejected.
+  **Confirm & Save**. Future dates are rejected. Below, every expense recorded that day is listed with where it
+  came from (daily item, extra, auto-tracked, UPI, added).
 - **Edit at any time**: the owner can edit or delete any expense or money received, however old. Balances, budgets,
   reports and the books follow it, and so do the records that keep a copy of its amount: an investment it was added
   to (its invested amount and value), a bill payment and a subscription charge (`backend/app/services/linked.py`).
@@ -468,7 +470,7 @@ frontend/src/
   components/      Layout, Tour, Avatar, Charts, Modal, BillForm, Accounts (account picker), ui helpers
   accounting/      Vouchers (+ VoucherForm with GST invoices), Ledgers, Reports (+ ReportViews), Bank,
                    AccountingSettings, common helpers
-  pages/           Dashboard, DailyEntry, Expenses, DailyItems, Funds, Reports, Import (+ ImportHistory), Sharing,
+  pages/           Dashboard, DailyEntry, Expenses, Funds, Reports, Import (+ ImportHistory), Sharing,
                    Splits, SplitGroup, Subscriptions, Notifications, Profile, Settings, Admin, Login, Register, ForgotPassword,
                    ResetPassword
 ```

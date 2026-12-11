@@ -24,17 +24,22 @@ export const PAGES = [
   {
     name: 'Dashboard', file: 'pages/DashboardPage.js', path: '/', who: 'user', about: 'Dashboard',
   },
-  { name: 'DailyEntry', file: 'pages/DailyEntryPage.js', path: '/daily', who: 'user', about: 'Daily entry' },
+  {
+    name: 'DailyEntry', file: 'pages/DailyEntryPage.js', path: '/daily', who: 'user', about: 'Daily entry',
+    states: [
+      { name: 'manageItems', about: 'Your daily items (pop-up, its Manage items button)', steps: [button('Manage items')], within: '.modal' },
+      {
+        name: 'editItem', about: 'A daily item being edited (in the pop-up)', within: '.modal',
+        steps: [button('Manage items'), "locator('.modal tbody tr').first().getByRole('button', { name: /^Edit/ })"],
+      },
+    ],
+  },
   {
     name: 'Expenses', file: 'pages/ExpensesPage.js', path: '/expenses', who: 'user', about: 'Expenses: money sent and received',
     states: [
       { name: 'received', about: 'The Received tab', steps: [tab('Received')] },
       { name: 'editRow', about: 'A row being edited (its Edit button)', steps: [firstRow('Edit')], rows: true },
     ],
-  },
-  {
-    name: 'DailyItems', file: 'pages/DailyItemsPage.js', path: '/items', who: 'user', about: 'Daily items',
-    states: [{ name: 'editItem', about: 'An item being edited (its Edit button)', steps: [firstRow('Edit')], rows: true }],
   },
   { name: 'Balance', file: 'pages/BalancePage.js', path: '/funds', who: 'user', about: 'Balance: money received' },
   {

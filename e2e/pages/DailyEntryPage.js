@@ -10,7 +10,7 @@ export class DailyEntryPage extends BasePage {
     this.main = page.locator('main')
     this.dateInput = this.page.locator('div:has(> label:text-is("Date")) input')
     this.openCalendarButton = this.page.getByRole('button', { name: 'Open calendar', exact: true })
-    this.manageItemsLink = this.page.getByRole('link', { name: 'Manage items', exact: true })
+    this.manageItemsButton = this.page.getByRole('button', { name: 'Manage items', exact: true })
     this.addExtraItemButton = this.page.getByRole('button', { name: 'Add extra item', exact: true })
     this.paidFromSelect = this.page.locator('div:has(> label:text-is("Paid from")) select')
     this.confirmAndSaveButton = this.page.getByRole('button', { name: 'Confirm & Save', exact: true })
@@ -22,6 +22,32 @@ export class DailyEntryPage extends BasePage {
     this.dailyItemsRowIncludeCheckbox = (text) => this.dailyItemsRow(text).getByRole('checkbox', { name: /^Include/ })
     this.dailyItemsRowQtyInput = (text) => this.dailyItemsRow(text).locator('td').nth(4).locator('input[type=number]')
     this.dailyItemsRowAmountInput = (text) => this.dailyItemsRow(text).locator('td').nth(5).locator('input[type=number]')
+    this.dayExpensesTable = this.main.locator('.card', { has: this.page.getByRole('heading', { name: /^All expenses ·/ }) }).locator('table')
+    this.dayExpensesRow = (text) => this.dayExpensesTable.locator('tbody tr', { hasText: text }) // the row that contains `text`
+
+    // Your daily items (pop-up, its Manage items button)
+    const modal = page.locator('.modal')
+    this.manageItems = {
+      nameInput: modal.locator('div:has(> label:text-is("Name")) input'),
+      categoryInput: modal.locator('div:has(> label:text-is("Category")) input'),
+      pricePerUnitInput: modal.locator('div:has(> label:text-is("Price per unit")) input[type=number]'),
+      defaultQuantityInput: modal.locator('div:has(> label:text-is("Default quantity")) input[type=number]'),
+      displayOrderInput: modal.locator('div:has(> label:text-is("Display order")) input[type=number]'),
+      constantPriceCheckbox: modal.getByLabel('Constant price', { exact: true }),
+      activeCheckbox: modal.getByLabel('Active', { exact: true }),
+      addItemButton: modal.getByRole('button', { name: 'Add item', exact: true }),
+      closeButton: modal.getByRole('button', { name: 'Close', exact: true }),
+      itemsTable: modal.locator('table'),
+      itemsRow: (text) => modal.locator('table tbody tr', { hasText: text }),
+      itemsRowEditButton: (text) => modal.locator('table tbody tr', { hasText: text }).getByRole('button', { name: 'Edit', exact: true }),
+      itemsRowDisableButton: (text) => modal.locator('table tbody tr', { hasText: text }).getByRole('button', { name: 'Disable', exact: true }),
+      itemsRowDeleteButton: (text) => modal.locator('table tbody tr', { hasText: text }).getByRole('button', { name: 'Delete', exact: true }),
+    }
+    // A daily item being edited (in the pop-up)
+    this.editItem = {
+      cancelButton: modal.getByRole('button', { name: 'Cancel', exact: true }),
+      updateItemButton: modal.getByRole('button', { name: 'Update item', exact: true }),
+    }
     // </locators>
   }
 }

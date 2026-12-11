@@ -21,7 +21,7 @@ const STEPS = [
     body: 'This month at a glance: what you spent against last month, your budget, upcoming renewals, spending by category and plain-language insights like “Food is up 30%”.',
     say: 'The overview shows this month at a glance: your spending compared with last month, your budget, spending by category, and simple insights.' },
   { id: 'daily', need: 'expense', target: 'nav-daily', video: 'daily', icon: PenLine, title: 'Daily Entry',
-    body: 'The things you buy every day are filled in for you. Untick what you didn’t buy, add extras, then Confirm & Save. Set your usual items under My Daily Items.',
+    body: 'The things you buy every day are filled in for you. Untick what you didn’t buy, add extras, then Confirm & Save. Set your usual items with Manage items, or tap Make daily on something you already recorded.',
     say: 'Daily entry fills in the things you buy every day. Untick what you did not buy, add anything extra, and save.' },
   { id: 'expenses', need: 'expense', target: 'nav-expenses', video: 'expenses', icon: ReceiptText, title: 'Expenses',
     body: 'Every transaction, money sent and received. Filter by period or category, search, and edit any entry at any time.',
