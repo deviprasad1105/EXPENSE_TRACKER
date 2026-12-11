@@ -1,5 +1,5 @@
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { money } from '../api'
 import { useAuth } from '../auth'
 
@@ -122,24 +122,34 @@ export function useCategorySlices(data, key = 'amount') {
   return top
 }
 
+// No floating hover box: it always covered part of the donut or its total. The slice under the pointer (or the
+// one tapped, on a phone) is shown in the middle instead, and the others fade a little.
 export function DonutChart({ slices, total }) {
   const t = useChartTheme()
+  const [active, setActive] = useState(null)
+  const shown = active != null ? slices[active] : null
   return (
-    <div className="donut">
+    <div className="donut" onMouseLeave={() => setActive(null)}>
       <ResponsiveContainer width="100%" height={220}>
         <PieChart>
-          <Tooltip content={<MoneyTooltip />} />
           <Pie
             data={slices} dataKey="value" nameKey="name" innerRadius="70%" outerRadius="96%" startAngle={90} endAngle={-270}
             stroke={t.surface} strokeWidth={2} isAnimationActive={false}
+            onMouseEnter={(_, i) => setActive(i)} onClick={(_, i) => setActive((a) => (a === i ? null : i))}
           >
-            {slices.map((s) => <Cell key={s.name} fill={s.color} />)}
+            {slices.map((s, i) => (
+              <Cell key={s.name} fill={s.color} fillOpacity={active == null || active === i ? 1 : 0.35} style={{ cursor: 'pointer', outline: 'none' }} />
+            ))}
           </Pie>
         </PieChart>
       </ResponsiveContainer>
-      <div className="donut-center">
-        <span>This month</span>
-        <b>{money(total)}</b>
+      <div className="donut-center" aria-live="polite">
+        <span>
+          {shown && <i className="swatch" style={{ background: shown.color }} />}
+          {shown ? shown.name : 'This month'}
+        </span>
+        <b>{money(shown ? shown.value : total)}</b>
+        {shown && total > 0 && <small>{Math.round((shown.value / total) * 100)}% of {money(total)}</small>}
       </div>
     </div>
   )
