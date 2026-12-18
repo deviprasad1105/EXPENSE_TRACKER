@@ -389,7 +389,7 @@ function PhoneCard({ phone, settings, form, run, busy, setMsg }) {
               </button>
             </Alert>
           )}
-          <Step ok={phone.notificationsOn && phone.notificationAccess} title="Bank app alerts" text="For banks and UPI apps that alert in their app. Only bank, card and payment apps are read; never chats or email.">
+          <Step ok={phone.notificationsOn && phone.notificationAccess} title="Bank app alerts" text="For banks and UPI apps that alert in their app. Only bank, card and payment apps are read; never chats or email. While this is on, the app keeps running in the background to catch them.">
             <label className="switch">
               <input
                 type="checkbox"
@@ -405,6 +405,13 @@ function PhoneCard({ phone, settings, form, run, busy, setMsg }) {
           </Step>
           <Step ok={phone.postNotifications} title="Tell me what was recorded" text="A notification for each transaction; tap it to change it." />
           <Step ok={phone.batteryFree} title="Works in the background" text={phone.batteryFree ? 'Android lets it send straight away.' : 'Android may delay sending to save battery.'} />
+          {phone.notificationsOn && (
+            <p className="hint" style={{ margin: '0 0 8px' }}>
+              If your phone (for example Samsung) lists Expense Tracker as a <b>memory resident app</b> and offers <b>Deep sleep</b>, don't choose it: bank app
+              alerts would stop being recorded. Instead add the app to <b>Never sleeping apps</b> (Settings → Battery → Background usage limits). Don't use bank app
+              alerts? Turn them off above and the app stops running in the background.
+            </p>
+          )}
           {phone.queued > 0 && (
             <Step title={`${phone.queued} message(s) waiting to be sent`} text="They go as soon as the phone is online.">
               <button className="btn small" disabled={!!busy} onClick={() => run('flush', () => AutoTrack.flush())}>

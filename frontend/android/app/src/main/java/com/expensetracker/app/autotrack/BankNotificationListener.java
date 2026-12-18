@@ -18,6 +18,24 @@ public class BankNotificationListener extends NotificationListenerService {
     private static final int RECENT = 50;
     // Apps re-post the same notification when it updates: send each text once
     private final ArrayDeque<String> recent = new ArrayDeque<>();
+    // The connected listener, if any, so the app can let it go when bank-app notifications are switched off
+    private static volatile BankNotificationListener live;
+
+    /**
+     * While Notification access is on, Android keeps the listener connected, and so the app running, all the time
+     * (Samsung then lists it as a "memory resident app"). When the app doesn't read notifications (auto-tracking or
+     * bank-app notifications off, or the phone unlinked), let the connection go; turning it back on asks Android to
+     * connect again.
+     */
+    public static void stopIfOff(android.content.Context c) {
+        BankNotificationListener l = live;
+        if (l == null || AutoTrackStore.notificationsOn(c) || android.os.Build.VERSION.SDK_INT < 24) return;
+        try {
+            l.requestUnbind();
+        } catch (RuntimeException ignored) {
+            // Already let go
+        }
+    }
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
@@ -72,14 +90,21 @@ public class BankNotificationListener extends NotificationListenerService {
 
     @Override
     public void onListenerConnected() {
+        live = this;
+        if (!AutoTrackStore.notificationsOn(this)) {
+            stopIfOff(this);
+            return;
+        }
         // Connected again (after an update or a restart): send anything that waited meanwhile
         if (AutoTrackStore.enabled(this) && AutoTrackStore.queued(this) > 0) UploadWorker.schedule(this);
     }
 
     @Override
     public void onListenerDisconnected() {
-        // Android unbinds the listener at times (e.g. after the app is updated): ask to be connected again
-        if (android.os.Build.VERSION.SDK_INT >= 24) {
+        live = null;
+        // Android unbinds the listener at times (e.g. after the app is updated): ask to be connected again, but only
+        // while the app reads bank-app notifications (else the app let it go on purpose, see stopIfOff)
+        if (android.os.Build.VERSION.SDK_INT >= 24 && AutoTrackStore.notificationsOn(this)) {
             requestRebind(new android.content.ComponentName(this, BankNotificationListener.class));
         }
     }

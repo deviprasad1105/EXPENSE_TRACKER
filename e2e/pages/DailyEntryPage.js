@@ -28,13 +28,14 @@ export class DailyEntryPage extends BasePage {
     // Your daily items (pop-up, its Manage items button)
     const modal = page.locator('.modal')
     this.manageItems = {
-      nameInput: modal.locator('div:has(> label:text-is("Name")) input'),
-      categoryInput: modal.locator('div:has(> label:text-is("Category")) input'),
-      pricePerUnitInput: modal.locator('div:has(> label:text-is("Price per unit")) input[type=number]'),
-      defaultQuantityInput: modal.locator('div:has(> label:text-is("Default quantity")) input[type=number]'),
-      displayOrderInput: modal.locator('div:has(> label:text-is("Display order")) input[type=number]'),
-      constantPriceCheckbox: modal.getByLabel('Constant price', { exact: true }),
-      activeCheckbox: modal.getByLabel('Active', { exact: true }),
+      priceInput: modal.getByLabel('Price for one', { exact: true }),
+      categoryTile: (name) => modal.getByRole('radiogroup', { name: 'Category' }).getByRole('radio', { name, exact: true }),
+      moreCategoriesSelect: modal.getByLabel('More categories', { exact: true }),
+      nameInput: modal.locator('div:has(> label:text-is("What is it? (optional)")) input'),
+      quantityButton: (n) => modal.locator('div:has(> label:text-is("How many a day")) button', { hasText: String(n) }),
+      otherQuantityInput: modal.getByLabel('Another quantity', { exact: true }),
+      samePriceButton: modal.getByRole('button', { name: 'Same every day', exact: true }),
+      priceChangesButton: modal.getByRole('button', { name: "Changes, I'll type it", exact: true }),
       addItemButton: modal.getByRole('button', { name: 'Add item', exact: true }),
       closeButton: modal.getByRole('button', { name: 'Close', exact: true }),
       itemsTable: modal.locator('table'),

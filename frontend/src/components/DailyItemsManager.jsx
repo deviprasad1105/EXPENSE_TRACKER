@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Pencil, Plus, Power, Trash2 } from 'lucide-react'
+import { Check, Pencil, Plus, Power, Trash2 } from 'lucide-react'
 import api, { errorMessage, money } from '../api'
 import { useAuth } from '../auth'
 import Modal from './Modal'
+import { CategoryTiles } from './QuickAdd'
 import { EmptyRow, Msg } from './ui'
 
 const blank = { name: '', category: 'General', default_amount: '', default_quantity: 1, is_constant: true, is_active: true, sort_order: 0 }
@@ -17,6 +18,7 @@ export default function DailyItemsManager({ onClose, onChanged }) {
   const [editId, setEditId] = useState(null)
   const [msg, setMsg] = useState(null)
   const formRef = useRef(null)
+  const amountRef = useRef(null)
 
   const load = useCallback(async () => {
     const [r, c] = await Promise.all([api.get('/daily-items', { params }), api.get('/expenses/categories', { params })])
@@ -35,7 +37,14 @@ export default function DailyItemsManager({ onClose, onChanged }) {
 
   const submit = async (e) => {
     e.preventDefault()
-    const body = { ...form, default_amount: Number(form.default_amount || 0), default_quantity: Number(form.default_quantity), sort_order: Number(form.sort_order) }
+    if (!(Number(form.default_amount) > 0) && form.is_constant) {
+      amountRef.current?.focus()
+      return setMsg({ type: 'error', text: 'Enter the price for one' })
+    }
+    const body = {
+      ...form, name: form.name.trim() || form.category, default_amount: Number(form.default_amount || 0),
+      default_quantity: Math.max(1, Number(form.default_quantity) || 1), sort_order: Number(form.sort_order) || 0,
+    }
     try {
       if (editId) await api.put(`/daily-items/${editId}`, body)
       else await api.post('/daily-items', body, { params })
@@ -69,49 +78,46 @@ export default function DailyItemsManager({ onClose, onChanged }) {
     <Modal
       wide
       title="My daily items"
-      subtitle="Things you buy every day: Daily Entry fills them in for you. Constant items keep a fixed price; Custom items let you change the amount each day."
+      subtitle="Things you buy every day. Set them up once, like Quick add, and Daily Entry fills them in each day for one tap to save."
       onClose={onClose}
     >
       <Msg msg={msg} />
 
       {!ro && (
-        <form onSubmit={submit} ref={formRef} style={{ marginTop: 12 }}>
-          <h4 style={{ margin: '0 0 8px' }}>{editId ? 'Edit item' : 'Add a daily item'}</h4>
-          <div className="form-grid">
-            <div>
-              <label>Name</label>
-              <input value={form.name} onChange={set('name')} placeholder="e.g. Chai" required />
-            </div>
-            <div>
-              <label>Category</label>
-              <input list="daily-item-cats" value={form.category} onChange={set('category')} required />
-              <datalist id="daily-item-cats">
-                {categories.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
-            </div>
-            <div>
-              <label>Price per unit</label>
-              <input type="number" min="0" step="0.01" value={form.default_amount} onChange={set('default_amount')} required />
-            </div>
-            <div>
-              <label>Default quantity</label>
-              <input type="number" min="1" value={form.default_quantity} onChange={set('default_quantity')} />
-            </div>
-            <div>
-              <label>Display order</label>
-              <input type="number" value={form.sort_order} onChange={set('sort_order')} />
-            </div>
-            <div className="checks">
-              <label className="check">
-                <input type="checkbox" checked={form.is_constant} onChange={set('is_constant')} /> Constant price
-              </label>
-              <label className="check">
-                <input type="checkbox" checked={form.is_active} onChange={set('is_active')} /> Active
-              </label>
+        <form className="quick-add daily-item-form" onSubmit={submit} ref={formRef}>
+          <h4 style={{ margin: 0 }}>{editId ? `Edit ${form.name || 'item'}` : 'Add a daily item'}</h4>
+
+          <label className="qa-amount">
+            <span>₹</span>
+            <input ref={amountRef} type="number" inputMode="decimal" min="0" step="0.01" placeholder="0" value={form.default_amount}
+                   onChange={set('default_amount')} aria-label="Price for one" />
+          </label>
+
+          <CategoryTiles categories={categories} value={form.category} onChange={(category) => setForm((f) => ({ ...f, category }))} />
+
+          <div className="field">
+            <label>What is it? (optional)</label>
+            <input value={form.name} maxLength={100} placeholder={`e.g. Chai (else “${form.category}”)`} onChange={set('name')} />
+          </div>
+
+          <div className="field">
+            <label>How many a day</label>
+            <div className="qa-chips">
+              {[1, 2, 3].map((n) => (
+                <button type="button" key={n} className={Number(form.default_quantity) === n ? 'on' : ''} onClick={() => setForm((f) => ({ ...f, default_quantity: n }))}>{n}</button>
+              ))}
+              <input type="number" min="1" value={form.default_quantity} onChange={set('default_quantity')} aria-label="Another quantity" style={{ width: 90 }} />
             </div>
           </div>
+
+          <div className="field">
+            <label>Price</label>
+            <div className="qa-chips">
+              <button type="button" className={form.is_constant ? 'on' : ''} onClick={() => setForm((f) => ({ ...f, is_constant: true }))}>Same every day</button>
+              <button type="button" className={form.is_constant ? '' : 'on'} onClick={() => setForm((f) => ({ ...f, is_constant: false }))}>Changes, I'll type it</button>
+            </div>
+          </div>
+
           <div className="form-actions">
             {editId && (
               <button type="button" className="btn secondary" onClick={() => { setEditId(null); setForm(blank) }}>
@@ -119,7 +125,7 @@ export default function DailyItemsManager({ onClose, onChanged }) {
               </button>
             )}
             <button className="btn">
-              {editId ? 'Update item' : <><Plus size={16} /> Add item</>}
+              {editId ? <><Check size={16} /> Update item</> : <><Plus size={16} /> Add item</>}
             </button>
           </div>
         </form>
@@ -146,7 +152,7 @@ export default function DailyItemsManager({ onClose, onChanged }) {
                 <td className="num">{money(it.default_amount)}</td>
                 <td className="num">{it.default_quantity}</td>
                 <td>
-                  <span className={`badge ${it.is_constant ? 'info' : ''}`}>{it.is_constant ? 'Constant' : 'Custom'}</span>
+                  <span className={`badge ${it.is_constant ? 'info' : ''}`}>{it.is_constant ? 'Same price' : 'Price changes'}</span>
                 </td>
                 <td>
                   <span className={`badge ${it.is_active ? 'ok' : ''}`}>{it.is_active ? 'Active' : 'Inactive'}</span>
@@ -158,7 +164,7 @@ export default function DailyItemsManager({ onClose, onChanged }) {
                         className="btn ghost small"
                         title="Edit"
                         aria-label="Edit"
-                        onClick={() => { setEditId(it.id); setForm({ ...it }); formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}
+                        onClick={() => { setEditId(it.id); setForm({ ...it }); setMsg(null); formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}
                       >
                         <Pencil size={14} />
                       </button>
