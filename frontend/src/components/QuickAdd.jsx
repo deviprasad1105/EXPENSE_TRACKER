@@ -24,6 +24,32 @@ const shiftDay = (iso, days) => {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
 }
 
+/** The expense categories as big icon tiles (the usual ones first, the rest of the user's list under More…). */
+export function CategoryTiles({ categories, value, onChange }) {
+  const top = [...new Set(['Food', 'Groceries', 'Transport', 'Bills', 'Shopping', 'Health', ...categories])]
+    .filter((c) => categories.length === 0 || categories.some((k) => k.toLowerCase() === c.toLowerCase()))
+    .slice(0, 9)
+  return (
+    <div className="qa-cats" role="radiogroup" aria-label="Category">
+      {top.map((c) => {
+        const Icon = iconFor(c)
+        return (
+          <button type="button" key={c} role="radio" aria-checked={value === c} className={value === c ? 'on' : ''} onClick={() => onChange(c)}>
+            <span><Icon size={24} /></span>
+            {c}
+          </button>
+        )
+      })}
+      {categories.length > top.length && (
+        <select value={top.includes(value) ? '' : value} onChange={(e) => e.target.value && onChange(e.target.value)} aria-label="More categories">
+          <option value="">More…</option>
+          {categories.filter((c) => !top.includes(c)).map((c) => <option key={c} value={c}>{c}</option>)}
+        </select>
+      )}
+    </div>
+  )
+}
+
 /** Records a change other pages show (they reload when they hear it). */
 export const announceChange = () => window.dispatchEvent(new Event('records-changed'))
 
@@ -80,9 +106,6 @@ export default function QuickAdd({ onClose }) {
 
   const today = todayISO()
   const yesterday = shiftDay(today, -1)
-  const top = [...new Set(['Food', 'Groceries', 'Transport', 'Bills', 'Shopping', 'Health', ...categories])]
-    .filter((c) => categories.length === 0 || categories.some((k) => k.toLowerCase() === c.toLowerCase()))
-    .slice(0, 9)
 
   const save = async (e) => {
     e.preventDefault()
@@ -133,23 +156,7 @@ export default function QuickAdd({ onClose }) {
         </label>
 
         {kind === 'out' ? (
-          <div className="qa-cats" role="radiogroup" aria-label="Category">
-            {top.map((c) => {
-              const Icon = iconFor(c)
-              return (
-                <button type="button" key={c} role="radio" aria-checked={category === c} className={category === c ? 'on' : ''} onClick={() => setCategory(c)}>
-                  <span><Icon size={24} /></span>
-                  {c}
-                </button>
-              )
-            })}
-            {categories.length > top.length && (
-              <select value={top.includes(category) ? '' : category} onChange={(e) => e.target.value && setCategory(e.target.value)} aria-label="More categories">
-                <option value="">More…</option>
-                {categories.filter((c) => !top.includes(c)).map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
-            )}
-          </div>
+          <CategoryTiles categories={categories} value={category} onChange={setCategory} />
         ) : (
           <div className="qa-chips">
             {SOURCES.map((s) => (

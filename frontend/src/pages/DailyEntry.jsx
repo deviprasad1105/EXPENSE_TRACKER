@@ -193,7 +193,7 @@ export default function DailyEntry() {
                       </td>
                       <td>{r.category}</td>
                       <td>
-                        <span className={`badge ${r.is_constant ? 'info' : ''}`}>{r.is_constant ? 'Constant' : 'Custom'}</span>
+                        <span className={`badge ${r.is_constant ? 'info' : ''}`}>{r.is_constant ? 'Same price' : 'Price changes'}</span>
                       </td>
                       <td className="num">
                         <input className="w-num" type="number" min="1" value={r.quantity} onChange={(e) => updateRow(i, { quantity: e.target.value })} />

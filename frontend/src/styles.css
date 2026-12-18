@@ -1289,3 +1289,4 @@ img.logo { object-fit: contain; border-radius: 22%; background: none; }
 .split-prompt-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .split-prompt-row:last-child { border-bottom: 0; }
 .split-prompt-row .check { flex: 1; min-width: 0; }
+.daily-item-form { max-width: 620px; margin-top: 12px; }

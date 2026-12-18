@@ -45,6 +45,7 @@ public final class Uploader {
                 if (code == 401) {
                     // Unlinked on the server (or a new phone was linked): keep nothing for a token that no longer works
                     AutoTrackStore.unlink(c);
+                    BankNotificationListener.stopIfOff(c);
                     AutoTrackStore.drop(c, AutoTrackStore.queued(c));
                     return true;
                 }

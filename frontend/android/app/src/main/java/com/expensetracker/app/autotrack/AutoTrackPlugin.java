@@ -64,6 +64,7 @@ public class AutoTrackPlugin extends Plugin {
     @Override
     public void load() {
         rebindListener();
+        BankNotificationListener.stopIfOff(getContext());
     }
 
     /**
@@ -178,6 +179,7 @@ public class AutoTrackPlugin extends Plugin {
             Boolean.TRUE.equals(call.getBoolean("enabled", false)), Boolean.TRUE.equals(call.getBoolean("sms", true)),
             Boolean.TRUE.equals(call.getBoolean("notifications", false)), clear || token != null);
         rebindListener();
+        BankNotificationListener.stopIfOff(getContext());
         call.resolve(statusObject());
     }
 
