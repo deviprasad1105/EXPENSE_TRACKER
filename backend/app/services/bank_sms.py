@@ -52,6 +52,15 @@ _IPO = re.compile(r"\b(ipo|asba|public\s+issue)\b|\bmandate\b.{0,80}\b(?:un)?blo
 _IPO_TAKEN = re.compile(r"\b(debited|deducted|executed|recovered)\b", re.I)
 _IPO_AMOUNT = re.compile(r"\b(?:debited|deducted|recovered)\b\s*(?:by|for|with|of)?\s*" + _AMT + "|" + _AMT
                          + r"(?:(?!rs\b|inr\b|₹|\bblock|\bunblock|\breleas)[^;])*?\b(?:debited|deducted|executed|recovered)\b", re.I)
+# Cashback earned but not paid yet: "You've earned INR 1385.00 cashback on your Credit Card for Nov26 statement
+# spends, which will reflect in Dec26 statement". The word "statement" made it look like a card bill. When it is
+# paid, the bank's "cashback of Rs … credited" message records it
+_CASHBACK = re.compile(r"\bcash\s*back\b", re.I)
+_CASHBACK_PAID = re.compile(r"\b(credited|reversed|refunded|added\s+to\s+your|deposited)\b", re.I)
+# A bank's notice about its own service: "Effective 15-01-27, SMS alerts for … transactions upto INR 500 will be
+# discontinued"
+_SERVICE_NOTICE = re.compile(r"\b(?:sms|email|e-?mail)\s+alerts?\b.{0,120}\b(?:discontinu\w*|stop(?:ped)?|chang\w*|revis\w*)\b"
+                             r"|\b(?:discontinu\w*|stop(?:ped)?)\b.{0,120}\b(?:sms|email|e-?mail)\s+alerts?\b", re.I)
 # Cash on delivery: nothing is paid until the parcel comes (then in cash)
 _COD = re.compile(r"\b(cod|cash\s+on\s+delivery|pay\s+on\s+delivery)\b", re.I)
 # Pay Later (buy now, pay later): a purchase on credit, paid off later like a card bill
@@ -381,6 +390,15 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
     if _OTP.search(flat):
         raise NotATransaction("A one-time password or security message, not a transaction")
     future = _FUTURE.search(flat)
+    if _SERVICE_NOTICE.search(flat):
+        raise NotATransaction("A notice from the bank about its alerts, not a transaction")
+    # Only when cashback is all it is about: a purchase alert ("spent … you earned cashback of Rs 25") or a statement
+    # naming the cashback ("Total due Rs 5,000 … cashback Rs 50") is read as usual
+    if (_CASHBACK.search(flat) and (future or not _CASHBACK_PAID.search(flat))
+            and not re.search(r"\b(debited|spent|withdrawn|paid|purchase|used\s+(?:for|at))\b", flat, re.I)
+            and not _TOTAL_DUE.search(flat) and not _MIN_DUE.search(flat)):
+        raise NotATransaction("Cashback earned but not paid yet: it is recorded when the bank's message says it "
+                              "was credited")
     if _REQUEST.search(flat) and (future or not re.search(r"\b(debited|credited)\b", flat, re.I)):
         raise NotATransaction("A payment request, not a payment")
     if _FAILED.search(flat) and (future or not _REFUND.search(flat)):

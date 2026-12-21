@@ -68,10 +68,25 @@ def test_reads_a_card_bill():
     ("Balance in your A/c XX1234 is INR 4,726.91 as on 18-11-26.", NotATransaction),
     ("RAMESH has requested Rs 500 from you on UPI", NotATransaction),
     ("Rs 500 on your account XX1234. Contact branch.", Unreadable),
+    # Cashback earned, paid later: "statement" isn't a bill here
+    ("Congrats! You've earned INR 1385.00 cashback on your Live+ Credit Card for Nov26 statement spends, which will "
+     "reflect in Dec26 statement. Spend smart, earn big! T&C apply.", NotATransaction),
+    ("Cashback of Rs 50 will be credited to your account within 3 days", NotATransaction),
+    ("Effective 15-01-27, SMS alerts for electronic banking transactions upto INR 500 will be discontinued. Email "
+     "alerts will continue for all txns - Axis Bank", NotATransaction),
 ])
 def test_skips_what_isnt_a_transaction(text, error):
     with pytest.raises(error):
         parse_bank_message(text, "AX-AXISBK", R)
+
+
+def test_cashback_paid_is_money_received():
+    got = parse_bank_message("Cashback of Rs 50.00 has been credited to your A/c XX1234 on 18-12-26", "AX-AXISBK", R)
+    assert got.direction == CREDIT and got.amount == Decimal("50.00")
+    # A purchase that also earns cashback is still the purchase
+    spent = parse_bank_message("Rs 500.00 spent on your credit card XX4321 at AMAZON on 18-12-26. You earned "
+                               "cashback of Rs 25", "AX-HDFCBK", R)
+    assert spent.direction == DEBIT and spent.amount == Decimal("500.00")
 
 
 # ---------- recording ----------
