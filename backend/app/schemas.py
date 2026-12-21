@@ -802,6 +802,9 @@ class AutoTrackSettingsOut(BaseModel):
     pending: int = 0
     failed: int = 0
     last_received_at: datetime | None = None
+    # Bank emails: the banks on the user's accounts, and the words the phone looks for in an email's sender
+    email_banks: list[str] = []
+    email_senders: list[str] = []
 
 
 class DeviceTokenOut(BaseModel):
@@ -817,7 +820,7 @@ class BankMessageIn(BaseModel):
     # When the phone received it: milliseconds since 1970 (what Android gives), or a date-time
     received_ms: int | None = None
     received_at: datetime | None = None
-    source: Literal["SMS", "NOTIFICATION", "PASTE"] = "PASTE"
+    source: Literal["SMS", "NOTIFICATION", "EMAIL", "PASTE"] = "PASTE"
 
     @field_validator("sender", mode="before")
     @classmethod
@@ -833,7 +836,7 @@ class BankMessageIn(BaseModel):
     @classmethod
     def _known_source(cls, v):
         v = str(v or "PASTE").upper()
-        return v if v in ("SMS", "NOTIFICATION", "PASTE") else "NOTIFICATION"
+        return v if v in ("SMS", "NOTIFICATION", "EMAIL", "PASTE") else "NOTIFICATION"
 
 
 class BankMessagesIn(BaseModel):

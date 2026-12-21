@@ -23,6 +23,7 @@ from ..schemas import (
 from ..deps import FEATURE_UPI, has_feature
 from ..services import autotrack
 from ..services import upi as svc
+from ..services.bank_sms import is_email_sender
 from ..timeutil import today_local
 
 router = APIRouter(prefix="/api/upi", tags=["upi"])
@@ -211,13 +212,20 @@ async def hook(token: str, request: Request, db: Session = Depends(get_db)):
     if not hook_limiter.hit(f"user:{user.id}"):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many messages; try again in a minute")
     text, sender = await _message_parts(request)
-    text = text.strip()[:2000]
+    # A bank's email (an iPhone Shortcuts "When I get an email" automation sends the sender's address): emails are
+    # long and often HTML, so made plain before they are cut
+    email = is_email_sender(sender)
+    text = (autotrack.email_text(text[:200_000]) if email else text).strip()[:2000]
     if not text:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Send the message text")
+    if email and not (user.autotrack_enabled and has_feature(user, FEATURE_UPI)):
+        return {"status": "IGNORED", "reason": "Bank emails are read only while Auto-tracking is on", "amount": None,
+                "direction": None}
     if user.autotrack_enabled and has_feature(user, FEATURE_UPI):
         # Auto-tracking is on (an iPhone Shortcut, an SMS-forwarding app): every kind of bank message, the review
         # list, the bell, possible duplicates, and the same rules as the Android app
-        msg, new = autotrack.record_message(db, user, sender and sender.strip()[:80], text, None, "SMS")
+        msg, new = autotrack.record_message(db, user, sender and sender.strip()[:80], text, None,
+                                            autotrack.SOURCE_EMAIL if email else "SMS")
         if new:
             autotrack.announce(db, user, [msg])
         db.commit()

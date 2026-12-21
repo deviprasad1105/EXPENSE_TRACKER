@@ -15,6 +15,7 @@ export class AutoTrackingPage extends BasePage {
     this.saveButton = this.page.getByRole('button', { name: 'Save', exact: true })
     this.profileLink = this.main.getByRole('link', { name: 'Profile', exact: true })
     this.settingsUpiTrackerLink = this.page.getByRole('link', { name: 'Settings → UPI tracker', exact: true })
+    this.iphoneBankEmailsSteps = this.page.getByText('iPhone: also read bank emails (payments of ₹500 or less)', { exact: true })
     this.settingsBankAccountsLink = this.page.getByRole('link', { name: 'Settings → Bank accounts', exact: true })
     this.eGInrInput = this.page.getByRole('textbox', { name: 'e.g. INR 250.00 debited from A/c no. XX1234 on 17-11-26 UPI/P2M/631234567890/SWIGGY. Not you? Call 1800…', exact: true })
     this.senderOptionalInput = this.page.locator('div:has(> label:text-is("Sender (optional)")) input')

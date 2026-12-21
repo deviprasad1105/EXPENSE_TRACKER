@@ -47,6 +47,8 @@ public class AutoTrackPlugin extends Plugin {
         o.put("enabled", AutoTrackStore.enabled(getContext()));
         o.put("smsOn", AutoTrackStore.smsOn(getContext()));
         o.put("notificationsOn", AutoTrackStore.notificationsOn(getContext()));
+        o.put("emailsOn", AutoTrackStore.emailsOn(getContext()));
+        o.put("emailBanks", AutoTrackStore.emailSenders(getContext()).size());
         o.put("linked", AutoTrackStore.linked(getContext()));
         o.put("queued", AutoTrackStore.queued(getContext()));
         o.put("sdk", Build.VERSION.SDK_INT);
@@ -72,7 +74,7 @@ public class AutoTrackPlugin extends Plugin {
      * "Notification access" still shows as on, and then no notification arrives. Ask Android to connect it again.
      */
     private void rebindListener() {
-        if (Build.VERSION.SDK_INT < 24 || !AutoTrackStore.notificationsOn(getContext()) || !notificationAccess()) return;
+        if (Build.VERSION.SDK_INT < 24 || !AutoTrackStore.listenerOn(getContext()) || !notificationAccess()) return;
         try {
             android.service.notification.NotificationListenerService.requestRebind(
                 new ComponentName(getContext(), BankNotificationListener.class));
@@ -175,9 +177,22 @@ public class AutoTrackPlugin extends Plugin {
     public void configure(PluginCall call) {
         boolean clear = Boolean.TRUE.equals(call.getBoolean("clearToken", false));
         String token = call.getString("token");
+        // Bank emails: on or off, and the words a bank email's sender must contain (left as they were when not given)
+        Boolean emails = call.getBoolean("emails", null);
+        String senders = null;
+        JSArray words = call.getArray("emailSenders", null);
+        if (words != null) {
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < words.length(); i++) {
+                String w = words.optString(i, "").trim();
+                if (!w.isEmpty()) b.append(w).append('\n');
+            }
+            senders = b.toString();
+        }
         AutoTrackStore.configure(getContext(), call.getString("apiBase"), clear ? null : token,
             Boolean.TRUE.equals(call.getBoolean("enabled", false)), Boolean.TRUE.equals(call.getBoolean("sms", true)),
-            Boolean.TRUE.equals(call.getBoolean("notifications", false)), clear || token != null);
+            Boolean.TRUE.equals(call.getBoolean("notifications", false)), clear ? Boolean.FALSE : emails, senders,
+            clear || token != null);
         rebindListener();
         BankNotificationListener.stopIfOff(getContext());
         call.resolve(statusObject());

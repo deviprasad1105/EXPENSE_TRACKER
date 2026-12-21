@@ -13,6 +13,7 @@ every part is known and nothing suggests it is already recorded; anything uncert
 """
 
 import hashlib
+import html
 from urllib.parse import urlencode
 import re
 import secrets
@@ -35,7 +36,7 @@ from .aliases import label_new
 from .report_style import rupees
 from .bank_sms import (
     CH_ATM, CH_CARD, CH_CARD_BILL, CH_UPI, CREDIT, DEBIT, KIND_BILL, NotATransaction, ParsedBank, ToBeneficiary, Unreadable,
-    guess_category, parse_bank_message,
+    EMAIL_BANKS, bank_for_email, guess_category, parse_bank_message,
 )
 from .budgets import check_budgets
 from .cards import SRC_SMS, save_bill
@@ -44,6 +45,12 @@ from .investments import SALE_CATEGORY
 MODE_REVIEW, MODE_AUTO = "REVIEW", "AUTO"
 SUG_EXPENSE, SUG_INCOME, SUG_TRANSFER = "EXPENSE", "INCOME", "TRANSFER"
 MAX_BODY = 1000
+SOURCE_EMAIL = "EMAIL"
+# Banks still send an SMS for bigger payments (Axis stops SMS only for transactions up to ₹500, from January 2027):
+# an email is read only for these small ones, so a payment isn't told twice
+EMAIL_MAX_AMOUNT = Decimal("500")
+# An email can arrive well after the SMS or app alert for the same payment (mail apps check every few minutes)
+EMAIL_LATE = timedelta(hours=3)
 CARD_KIND = "CREDIT_CARD"
 
 
@@ -162,7 +169,7 @@ def _transfer_covering(db: Session, user_id: int, parsed: ParsedBank | BankMessa
             f"{names.get(row.to_account_id, '?')}) may be the same")
 
 
-def _duplicate_of(db: Session, user: User, parsed: ParsedBank, received: datetime) -> str | None:
+def _duplicate_of(db: Session, user: User, parsed: ParsedBank, received: datetime, source: str = "SMS") -> str | None:
     live = (MSG_CREATED, MSG_PENDING)
     if parsed.ref:
         hit = db.scalar(select(BankMessage.id).where(
@@ -173,12 +180,15 @@ def _duplicate_of(db: Session, user: User, parsed: ParsedBank, received: datetim
         if db.scalar(select(UpiEvent.id).where(UpiEvent.user_id == user.id, UpiEvent.ref == parsed.ref,
                                                UpiEvent.status == UPI_CREATED)):
             return "Already recorded by the UPI tracker"
-    # The SMS and the bank app's notification about one payment arrive minutes apart
+    # The SMS and the bank app's notification about one payment arrive minutes apart; an email may come hours later
     near = db.scalars(select(BankMessage).where(
         BankMessage.user_id == user.id, BankMessage.status.in_(live), BankMessage.amount == parsed.amount,
         BankMessage.direction == parsed.direction, BankMessage.txn_date == parsed.txn_date,
-        BankMessage.received_at.between(received - timedelta(minutes=10), received + timedelta(minutes=10)))).all()
+        BankMessage.received_at.between(received - EMAIL_LATE, received + EMAIL_LATE))).all()
     for other in near:
+        late_ok = SOURCE_EMAIL in (source, other.source)
+        if not late_ok and _apart(other.received_at, received) > timedelta(minutes=10):
+            continue
         if not (other.last4 and parsed.last4) or other.last4 == parsed.last4:
             return f"Same transaction as an earlier message ({other.source.lower()})"
     return None
@@ -526,11 +536,59 @@ def confirm_account(db: Session, user: User, notification_id: int, account_id: i
     return account, filled
 
 
+def _bank_key(name: str | None) -> str:
+    """"Axis Bank" -> "axis", "Bank of Baroda" -> "ofbaroda": a bank's name without the word bank, spaces or dots."""
+    return re.sub(r"[^a-z0-9]+", "", re.sub(r"\bbank\b", " ", (name or "").lower()))
+
+
+def bank_on_accounts(accounts: list[Account], bank: str | None) -> bool:
+    """One of the user's accounts is with this bank (by the bank set on it, or the bank named in its name)."""
+    key = _bank_key(bank)
+    if not key:
+        return False
+    for a in accounts:
+        if not a.is_active:
+            continue
+        own, named = _bank_key(a.bank), _bank_key(a.name)
+        if own and (own == key or (len(key) >= 3 and key in own) or (len(own) >= 3 and own in key)):
+            return True
+        if named and len(key) >= 3 and key in named:
+            return True
+    return False
+
+
+def account_banks(accounts: list[Account]) -> list[str]:
+    """The banks on the user's accounts still in use: the bank set on each, or one its name gives ("Axis Savings")."""
+    return sorted({(a.bank or "").strip() or bank_for_email(a.name) or "" for a in accounts if a.is_active} - {""})
+
+
+def email_sender_words(accounts: list[Account]) -> list[str]:
+    """What the phone looks for in an email notification's sender to read it: every way the user's banks name
+    themselves in email ("hdfc", "hdfcbank", "state bank of india"…). An empty list means no email is read."""
+    words = set()
+    for bank in account_banks(accounts):
+        known = bank_for_email(bank)
+        words.update(key for key, name in EMAIL_BANKS if known and name == known)
+        if len(key := _bank_key(bank)) >= 3:
+            words.add(key)
+    return sorted(words)
+
+
+def email_text(body: str) -> str:
+    """An email as plain lines: tags, styles and spacing removed (bank alerts are often HTML)."""
+    body = re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", body or "")
+    body = re.sub(r"(?i)<br\s*/?>|</(?:p|div|tr|li|h\d)>", "\n", body)
+    body = html.unescape(re.sub(r"<[^>]+>", " ", body))
+    lines = (" ".join(line.split()) for line in body.splitlines())
+    return "\n".join(line for line in lines if line)
+
+
 def record_message(db: Session, user: User, sender: str | None, body: str, received_at: datetime | None,
                    source: str) -> tuple[BankMessage, bool]:
     """Save one message and act on it (the caller commits). Returns (message, is_new): a message already received
     (same sender, text and day) isn't saved again."""
-    body = (body or "").strip()[:MAX_BODY]
+    email = source == SOURCE_EMAIL
+    body = (email_text(body) if email else (body or "")).strip()[:MAX_BODY]
     received = _received(received_at)
     digest = _body_hash(user.id, sender, body, received)
     seen = db.scalar(select(BankMessage).where(BankMessage.user_id == user.id, BankMessage.body_hash == digest).limit(1))
@@ -547,8 +605,15 @@ def record_message(db: Session, user: User, sender: str | None, body: str, recei
         msg.reason = f"You chose to ignore messages from {sender}"
         db.flush()
         return msg, True
+    # Email is read only from the banks on the user's accounts; anything else is dropped
+    accounts = list(db.scalars(select(Account).where(Account.user_id == user.id)))
+    if email and not bank_on_accounts(accounts, bank_for_email(sender)):
+        msg.reason = (f"An email from {sender or 'an unknown sender'}: only emails from the banks on your accounts "
+                      "are read")
+        db.flush()
+        return msg, True
     try:
-        parsed = parse_bank_message(body, sender, received.date())
+        parsed = parse_bank_message(body, sender, received.date(), email=email)
     except ToBeneficiary as e:
         msg.reason = str(e)
         db.flush()
@@ -568,7 +633,10 @@ def record_message(db: Session, user: User, sender: str | None, body: str, recei
         setattr(msg, attr, getattr(parsed, attr))
     msg.party = parsed.party and parsed.party[:120]
     msg.vpa = parsed.vpa and parsed.vpa[:100]
-    accounts = list(db.scalars(select(Account).where(Account.user_id == user.id)))
+    if email and parsed.amount > EMAIL_MAX_AMOUNT:
+        msg.reason = f"Over ₹{EMAIL_MAX_AMOUNT:,.0f}: emails are read only for small payments; the bank's SMS records this one"
+        db.flush()
+        return msg, True
 
     if parsed.kind == KIND_BILL:
         return _record_bill(db, user, msg, parsed, accounts), True
@@ -576,7 +644,7 @@ def record_message(db: Session, user: User, sender: str | None, body: str, recei
         msg.reason = f"Before your start date ({user.autotrack_since:%d %b %Y}): already in your records"
         db.flush()
         return msg, True
-    dup = _duplicate_of(db, user, parsed, received)
+    dup = _duplicate_of(db, user, parsed, received, source)
     if dup:
         msg.status, msg.reason = MSG_DUPLICATE, dup
         db.flush()

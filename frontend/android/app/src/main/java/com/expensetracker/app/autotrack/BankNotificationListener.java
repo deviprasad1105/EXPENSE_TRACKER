@@ -10,9 +10,11 @@ import android.service.notification.StatusBarNotification;
 import java.util.ArrayDeque;
 
 /**
- * Notifications from bank, card and payment apps (for banks that alert in their app instead of by SMS).
- * Only apps that look like finance apps are read; chats, email and SMS apps never are. Turned on by the user in
- * Android's "Notification access" settings, and only used while "Bank app notifications" is on in the app.
+ * Notifications from bank, card and payment apps (for banks that alert in their app instead of by SMS), and from
+ * email apps for the banks' email alerts (banks stop SMS for small payments). Only apps that look like finance apps
+ * are read, and from email apps only emails whose sender is one of the banks on the user's accounts; chats, other
+ * email and SMS apps never are. Turned on by the user in Android's "Notification access" settings, and only used
+ * while "Bank app alerts" or "Bank emails" is on in the app.
  */
 public class BankNotificationListener extends NotificationListenerService {
     private static final int RECENT = 50;
@@ -29,7 +31,7 @@ public class BankNotificationListener extends NotificationListenerService {
      */
     public static void stopIfOff(android.content.Context c) {
         BankNotificationListener l = live;
-        if (l == null || AutoTrackStore.notificationsOn(c) || android.os.Build.VERSION.SDK_INT < 24) return;
+        if (l == null || AutoTrackStore.listenerOn(c) || android.os.Build.VERSION.SDK_INT < 24) return;
         try {
             l.requestUnbind();
         } catch (RuntimeException ignored) {
@@ -39,21 +41,51 @@ public class BankNotificationListener extends NotificationListenerService {
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
-        if (sbn == null || !AutoTrackStore.notificationsOn(this)) return;
+        if (sbn == null) return;
         String pkg = sbn.getPackageName();
-        if (pkg == null || pkg.equals(getPackageName()) || !BankFilter.isFinanceApp(pkg)) return;
         Notification n = sbn.getNotification();
-        if (n == null || (n.flags & Notification.FLAG_ONGOING_EVENT) != 0 || (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
+        if (pkg == null || pkg.equals(getPackageName()) || n == null) return;
+        if ((n.flags & Notification.FLAG_ONGOING_EVENT) != 0 || (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
+        if (BankFilter.isEmailApp(pkg, n.category)) {
+            if (AutoTrackStore.emailsOn(this)) onEmail(sbn, pkg, n);
+            return;
+        }
+        if (!AutoTrackStore.notificationsOn(this) || !BankFilter.isFinanceApp(pkg)) return;
         String body = text(n);
         if (body.isEmpty() || !BankFilter.isMoneyText(body)) return;
-        String key = pkg + "|" + body;
-        synchronized (recent) {
-            if (recent.contains(key)) return;
-            recent.addLast(key);
-            while (recent.size() > RECENT) recent.removeFirst();
-        }
+        if (seen(pkg + "|" + body)) return;
         AutoTrackStore.enqueue(this, appName(pkg), body, sbn.getPostTime(), "NOTIFICATION");
         UploadWorker.schedule(this);
+    }
+
+    /**
+     * A new email: read only when its sender (the notification's title) is one of the user's banks and it is about
+     * money. Only the sender and what the notification shows of the email (subject and first lines) are sent; not the
+     * account it arrived in.
+     */
+    private void onEmail(StatusBarNotification sbn, String pkg, Notification n) {
+        Bundle x = n.extras;
+        if (x == null) return;
+        CharSequence title = x.getCharSequence(Notification.EXTRA_TITLE);
+        String sender = title == null ? "" : title.toString().trim();
+        if (!BankFilter.isBankEmailSender(sender, AutoTrackStore.emailSenders(this))) return;
+        CharSequence big = x.getCharSequence(Notification.EXTRA_BIG_TEXT);
+        CharSequence text = big != null ? big : x.getCharSequence(Notification.EXTRA_TEXT);
+        String body = text == null ? "" : text.toString().trim();
+        if (body.isEmpty() || !BankFilter.isMoneyText(body)) return;
+        if (seen(pkg + "|" + sender + "|" + body)) return;
+        AutoTrackStore.enqueue(this, sender, body, sbn.getPostTime(), "EMAIL");
+        UploadWorker.schedule(this);
+    }
+
+    /** Apps re-post the same notification when it updates: true if this text was sent already. */
+    private boolean seen(String key) {
+        synchronized (recent) {
+            if (recent.contains(key)) return true;
+            recent.addLast(key);
+            while (recent.size() > RECENT) recent.removeFirst();
+            return false;
+        }
     }
 
     /**
@@ -91,7 +123,7 @@ public class BankNotificationListener extends NotificationListenerService {
     @Override
     public void onListenerConnected() {
         live = this;
-        if (!AutoTrackStore.notificationsOn(this)) {
+        if (!AutoTrackStore.listenerOn(this)) {
             stopIfOff(this);
             return;
         }
@@ -103,8 +135,8 @@ public class BankNotificationListener extends NotificationListenerService {
     public void onListenerDisconnected() {
         live = null;
         // Android unbinds the listener at times (e.g. after the app is updated): ask to be connected again, but only
-        // while the app reads bank-app notifications (else the app let it go on purpose, see stopIfOff)
-        if (android.os.Build.VERSION.SDK_INT >= 24 && AutoTrackStore.notificationsOn(this)) {
+        // while the app reads bank-app notifications or bank emails (else the app let it go on purpose, see stopIfOff)
+        if (android.os.Build.VERSION.SDK_INT >= 24 && AutoTrackStore.listenerOn(this)) {
             requestRebind(new android.content.ComponentName(this, BankNotificationListener.class));
         }
     }
