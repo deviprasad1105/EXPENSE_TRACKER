@@ -142,7 +142,9 @@ _NOT_A_PARTY = re.compile(
 # Where a bank's own footer starts after the payee in a UPI narration ("SWIGGY LIMITED. Not you? SMS BLOCKUPI…")
 _FOOTER = re.compile(r"\.\s|\s+(?:not\s+you|if\s+not|call|sms\s|-\s*\w+\s+bank|avl|bal)\b", re.I)
 _CARD_BILL_DEBIT = re.compile(r"\b(credit\s*card\s+(?:bill|payment|dues?)|towards\s+(?:your\s+)?(?:\w+\s+)?credit\s*card|cc\s+(?:bill|payment)|card\s+bill\s+payment|billdesk.*card|cred\s+club)\b", re.I)
-_CARD_PAYMENT_RECEIVED = re.compile(r"\b(payment\s+(?:of\s+(?:rs\.?|inr|₹)\s*[\d,.]+\s+)?(?:has\s+been\s+)?(?:received|credited)\s+(?:towards|on|to|for|against)\s+(?:your\s+)?(?:\w+\s+)?(?:credit\s+)?card|received\s+(?:towards|against)\s+your\s+(?:\w+\s+)?card)", re.I)
+_CARD_PAYMENT_RECEIVED = re.compile(r"\b(payment\s+(?:of\s+(?:rs\.?|inr|₹)\s*[\d,.]+\s+)?(?:has\s+been\s+)?(?:received|credited)\s+(?:towards|on|to|for|against)\s+(?:your\s+)?(?:\w+\s+){0,3}?(?:credit\s+)?card|received\s+(?:towards|against)\s+your\s+(?:\w+\s+){0,3}?card"
+    # "We've received your payment of ₹24,408.60 towards your Scapia Federal credit card"
+    r"|received\s+your\s+payment\s+(?:of\s+(?:rs\.?|inr|₹)\s*[\d,.]+\s+)?(?:towards|for|against|on)\s+(?:your\s+)?(?:\w+\s+){0,3}?(?:credit\s+)?card)", re.I)
 _CARD = re.compile(
     r"\b(credit\s+card|debit\s+card|card\s+(?:no\.?\s*)?[xX*]*\d{4}\b|card\s+ending|\bcard\b.*\b(?:spent|used|txn|transaction|purchase)"
     r"|\bspent\b.*\bcard\b)", re.I)
@@ -527,7 +529,10 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
 
     upi_payee = UPI_PATH_RE.search(text) or _UPI_REF_PATH.search(text)
     pays_pay_later = direction == DEBIT and not pay_later_spend and bool(upi_payee and _PAY_LATER.search(upi_payee.group(1)))
-    if _CARD_PAYMENT_RECEIVED.search(flat) or (direction == DEBIT and _CARD_BILL_DEBIT.search(flat)) or pays_pay_later:
+    # A UPI payment whose payee is a credit card ("UPI/P2M/…/Scapia Federal Credit Card"): the card's bill paid
+    pays_card = direction == DEBIT and bool(upi_payee and re.search(r"\bcredit\s*card\b", upi_payee.group(1), re.I))
+    if _CARD_PAYMENT_RECEIVED.search(flat) or (direction == DEBIT and _CARD_BILL_DEBIT.search(flat)) or pays_pay_later \
+            or pays_card:
         channel = CH_CARD_BILL
     elif pay_later_spend:
         channel = CH_CARD
@@ -569,7 +574,7 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
         # Paying a card bill from the bank: the account in the message is the bank's; the card is where it went
         is_credit_card=(channel == CH_CARD_BILL and direction == CREDIT)
         or (channel != CH_CARD_BILL and (bool(re.search(r"\bcredit\s*card\b", flat, re.I)) or pay_later_spend)),
-        card_name=(_clean_party(_FOOTER.split(upi_payee.group(1), 1)[0]) if pays_pay_later else _card_name(flat))
+        card_name=(_clean_party(_FOOTER.split(upi_payee.group(1), 1)[0]) if pays_pay_later or pays_card else _card_name(flat))
         if channel == CH_CARD_BILL else None,
         investment_sale=direction == CREDIT and channel != CH_CARD_BILL and bool(_INVESTMENT_SALE.search(flat))
         and not _NOT_A_SALE.search(flat),

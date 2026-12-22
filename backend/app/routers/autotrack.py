@@ -203,6 +203,15 @@ def dismiss_message(message_id: int, user: User = Depends(get_current_user), db:
     return msg
 
 
+@router.post("/messages/{message_id}/review", response_model=BankMessageOut)
+def review_message_again(message_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """A skipped or not-recorded message goes back to "To review", to be recorded after all."""
+    msg = _load(db, user, message_id)
+    svc.review_again(db, user, msg)
+    db.commit()
+    return msg
+
+
 @router.post("/confirm-account")
 def confirm_account(data: ConfirmAccountIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """ "Is it your … account?" answered yes: the message's last digits are saved on that account."""

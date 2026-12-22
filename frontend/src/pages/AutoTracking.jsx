@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import CheckCircleOutlineRounded from '@mui/icons-material/CheckCircleOutlineRounded'
 import DeleteOutlineRounded from '@mui/icons-material/DeleteOutlineRounded'
+import EditNoteOutlined from '@mui/icons-material/EditNoteOutlined'
 import EventNoteOutlined from '@mui/icons-material/EventNoteOutlined'
 import MarkChatReadOutlined from '@mui/icons-material/MarkChatReadOutlined'
 import SmsOutlined from '@mui/icons-material/SmsOutlined'
@@ -24,6 +25,8 @@ const KINDS = [
   ['INCOME', 'Money received'],
   ['TRANSFER', 'Transfer'],
 ]
+// Skipped messages with an amount the app could read can go back to "To review" and be recorded after all
+const canReviewAgain = (m) => ['DISMISSED', 'IGNORED', 'DUPLICATE'].includes(m.status) && m.amount && m.direction && m.kind !== 'BILL'
 const COUNT_WORDS = { CREATED: 'recorded', PENDING: 'to review', FAILED: 'couldn’t be read', BILL: 'bills', DUPLICATE: 'already recorded', IGNORED: 'skipped', SEEN: 'seen before' }
 const summary = (counts) =>
   Object.entries(counts)
@@ -251,7 +254,23 @@ export default function AutoTracking() {
                     <span className={`badge ${STATUS[m.status]?.[0] || ''}`}>{STATUS[m.status]?.[1] || m.status}</span>
                     {m.reason && <div className="hint">{m.reason}</div>}
                   </td>
-                  <td className="num">
+                  <td className="num nowrap">
+                    {canReviewAgain(m) && (
+                      <button
+                        className="btn ghost small"
+                        title="Record it after all: puts it back in To review, where you can change it"
+                        aria-label="Review again"
+                        disabled={!!busy}
+                        onClick={() =>
+                          run('review', async () => {
+                            await api.post(`/autotrack/messages/${m.id}/review`)
+                            setMsg({ type: 'ok', text: 'Put back in “To review” above: check the details, then record it.' })
+                          })
+                        }
+                      >
+                        <EditNoteOutlined fontSize="small" />
+                      </button>
+                    )}
                     <button
                       className="btn ghost small"
                       title="Remove from this list"

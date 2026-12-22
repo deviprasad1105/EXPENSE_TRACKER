@@ -120,6 +120,14 @@ def match_account(accounts: list[Account], last4: str | None, bank: str | None, 
         hit = narrow(found)
         if hit:
             return hit
+        if found:
+            continue  # more than one account fits: not clear which
+        # The message names it more fully than the account does ("Scapia Federal Credit Card" for an account called
+        # "Scapia credit card"): every word of the account's name is in the message's
+        found = [a for a in named if (own := _words(f"{a.name} {a.bank or ''}")) and own <= words]
+        hit = narrow(found)
+        if hit:
+            return hit
     return None
 
 
@@ -1006,6 +1014,28 @@ def dismiss(msg: BankMessage) -> None:
     if msg.status not in (MSG_PENDING, MSG_FAILED, MSG_BILL):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This message has already been dealt with")
     msg.status, msg.reason = MSG_DISMISSED, "You chose not to record it"
+
+
+def review_again(db: Session, user: User, msg: BankMessage) -> None:
+    """Put a message that was skipped, not recorded or judged already recorded back in "To review", so the user can
+    fill in what it was and record it after all."""
+    if msg.status not in (MSG_DISMISSED, MSG_IGNORED, MSG_DUPLICATE):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only skipped or not-recorded messages can be reviewed again")
+    if msg.kind == KIND_BILL or not msg.amount or msg.direction not in (DEBIT, CREDIT):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "This message has no payment amount the app could read: add it by hand with + instead")
+    was = msg.status
+    if not msg.suggestion:
+        accounts = list(db.scalars(select(Account).where(Account.user_id == user.id)))
+        try:
+            parsed = parse_bank_message(msg.body, msg.sender, msg.received_at.date(), email=msg.source == SOURCE_EMAIL)
+            _suggest(db, user, msg, parsed, accounts)
+        except (NotATransaction, Unreadable):
+            msg.suggestion = SUG_INCOME if msg.direction == CREDIT else SUG_EXPENSE
+    msg.txn_date = msg.txn_date or msg.received_at.date()
+    msg.status = MSG_PENDING
+    msg.reason = ("You put this back: it may be the same as something already recorded. Check your records so it "
+                  "isn't added twice." if was == MSG_DUPLICATE else _missing(msg))
 
 
 def ready_to_accept(msg: BankMessage) -> bool:

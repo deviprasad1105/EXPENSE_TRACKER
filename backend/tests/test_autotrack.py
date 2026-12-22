@@ -176,6 +176,36 @@ def test_card_bill_paid_from_bank_is_one_transfer(client, db, asha):
     assert not db.scalars(select(Expense)).all()
 
 
+SCAPIA_PAID = {"sender": "JD-SCAPIA-S", "source": "SMS",
+               "body": "Yay! We've received your payment of ₹2,408.60 towards your Scapia Federal credit card. -Federal Bank"}
+UPI_TO_CARD = f"Debit INR 2408.60 Axis Bank A/c XX1234 {DMY} 09:59:32 UPI/P2M/635512345678/Scapia Federal Credit Card"
+
+
+def _scapia(client, user):
+    r = client.post("/api/accounts", json={"name": "Scapia Credit card and UPI payment", "kind": "CREDIT_CARD"}, headers=headers(user))
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def test_a_card_payment_worded_received_your_payment_is_a_bill_payment(client, db, asha):
+    scapia = _scapia(client, asha)
+    _settings(client, asha, mode="AUTO")
+    msg = _send(client, asha, SCAPIA_PAID)["results"][0]
+    # Not money received on the card: a bill payment, waiting only for the bank it was paid from
+    assert (msg["status"], msg["suggestion"], msg["to_account_id"]) == ("PENDING", "TRANSFER", scapia)
+    assert not db.scalars(select(Fund)).all()
+
+
+def test_a_upi_payment_to_a_credit_card_pays_its_bill(client, db, asha):
+    scapia = _scapia(client, asha)
+    _settings(client, asha, mode="AUTO")
+    out = _send(client, asha, UPI_TO_CARD, SCAPIA_PAID)
+    assert out["counts"] == {"CREATED": 1, "DUPLICATE": 1}, out
+    t = db.scalars(select(AccountTransfer)).one()
+    assert (t.from_account_id, t.to_account_id, t.amount) == (asha.ids["Axis Bank"], scapia, Decimal("2408.60"))
+    assert not db.scalars(select(Expense)).all() and not db.scalars(select(Fund)).all()
+
+
 def test_atm_withdrawal_moves_money_to_cash(client, db, asha):
     _settings(client, asha, mode="AUTO")
     _send(client, asha, f"Rs.2,000.00 withdrawn at ATM S1AN0001 from A/c XX1234 on {DMY}. Avl Bal Rs.5,000")
@@ -276,6 +306,41 @@ def test_dismiss_and_income(client, db, asha):
     assert client.post(f"/api/autotrack/messages/{other['id']}/dismiss", headers=headers(asha)).json()["status"] == "DISMISSED"
     assert client.post(f"/api/autotrack/messages/{other['id']}/accept", json={}, headers=headers(asha)).status_code == 400
     assert db.scalars(select(BankMessage).where(BankMessage.status == "PENDING")).all() == []
+
+
+def test_a_skipped_card_payment_can_be_reviewed_again_and_recorded(client, db, asha):
+    _settings(client, asha)
+    card = {"sender": "AD-ONECRD", "source": "SMS", "body": "Payment of Rs 3324.51 received towards your credit card XX5555. Thanks"}
+    msg = _send(client, asha, card)["results"][0]
+    assert client.post(f"/api/autotrack/messages/{msg['id']}/dismiss", headers=headers(asha)).json()["status"] == "DISMISSED"
+
+    r = client.post(f"/api/autotrack/messages/{msg['id']}/review", headers=headers(asha))
+    assert r.status_code == 200, r.text
+    back = r.json()
+    assert (back["status"], back["suggestion"], back["to_account_id"]) == ("PENDING", "TRANSFER", asha.ids["Metal one Credit card"])
+    assert back["reason"] == "Choose both accounts for this transfer"
+    r = client.post(f"/api/autotrack/messages/{msg['id']}/accept", json={"account_id": asha.ids["Axis Bank"]}, headers=headers(asha))
+    assert r.json()["status"] == "CREATED", r.text
+    t = db.scalars(select(AccountTransfer)).one()
+    assert (t.from_account_id, t.to_account_id, t.amount) == (asha.ids["Axis Bank"], asha.ids["Metal one Credit card"], Decimal("3324.51"))
+    # Recorded now: it can't be put back again
+    assert client.post(f"/api/autotrack/messages/{msg['id']}/review", headers=headers(asha)).status_code == 400
+
+
+def test_review_again_warns_about_one_already_recorded_and_needs_an_amount(client, db, asha, make_user):
+    _settings(client, asha, mode="AUTO")
+    out = _send(client, asha, UPI, UPI.replace("SMS BLOCKUPI", "Call 1800"))
+    dup = next(m for m in out["results"] if m["status"] == "DUPLICATE")
+    back = client.post(f"/api/autotrack/messages/{dup['id']}/review", headers=headers(asha)).json()
+    assert back["status"] == "PENDING" and "may be the same" in back["reason"]
+
+    ad = _send(client, asha, {"sender": "TAGINS-S", "source": "SMS",
+                              "body": "Hi, please pay INR 14836 for your Private Car proposal. Click here to pay now"})["results"][0]
+    assert ad["status"] == "IGNORED"
+    r = client.post(f"/api/autotrack/messages/{ad['id']}/review", headers=headers(asha))
+    assert r.status_code == 400 and "add it by hand" in r.json()["detail"]
+    # Someone else's message can't be touched
+    assert client.post(f"/api/autotrack/messages/{dup['id']}/review", headers=headers(make_user("ravi", expense=True, upi=True))).status_code == 404
 
 
 # ---------- UPI app notifications (PhonePe, Google Pay, Paytm) ----------
