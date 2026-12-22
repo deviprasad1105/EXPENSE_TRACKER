@@ -196,6 +196,19 @@ def test_a_card_payment_worded_received_your_payment_is_a_bill_payment(client, d
     assert not db.scalars(select(Fund)).all()
 
 
+def test_scapia_sender_finds_the_card_and_review_again_reads_it_afresh(client, db, asha):
+    scapia = _scapia(client, asha)
+    _settings(client, asha)
+    msg = _send(client, asha, {**SCAPIA_PAID, "sender": "FEDSCP-S"})["results"][0]
+    assert (msg["suggestion"], msg["to_account_id"]) == ("TRANSFER", scapia)
+    # A message read the old way (as money received) and skipped comes back as the transfer it is
+    row = db.get(BankMessage, msg["id"])
+    row.status, row.suggestion, row.channel, row.to_account_id = "DISMISSED", "INCOME", "CARD", None
+    db.commit()
+    back = client.post(f"/api/autotrack/messages/{msg['id']}/review", headers=headers(asha)).json()
+    assert (back["status"], back["suggestion"], back["to_account_id"]) == ("PENDING", "TRANSFER", scapia)
+
+
 def test_a_upi_payment_to_a_credit_card_pays_its_bill(client, db, asha):
     scapia = _scapia(client, asha)
     _settings(client, asha, mode="AUTO")

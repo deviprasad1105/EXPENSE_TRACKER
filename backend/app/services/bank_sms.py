@@ -173,7 +173,7 @@ BANKS = {
     "AXISBK": "Axis Bank", "AXISCR": "Axis Bank", "AXISBN": "Axis Bank",
     "SBIINB": "SBI", "SBIUPI": "SBI", "SBICRD": "SBI Card", "SBMSMS": "SBI", "ATMSBI": "SBI", "SBYONO": "SBI", "CBSSBI": "SBI",
     "HDFCBK": "HDFC Bank", "HDFCCC": "HDFC Bank", "ICICIB": "ICICI Bank", "ICICIT": "ICICI Bank", "KOTAKB": "Kotak",
-    "KMBANK": "Kotak", "HSBCIN": "HSBC", "HSBCBK": "HSBC", "HSBCCC": "HSBC", "SCAPIA": "Scapia", "SCPIAA": "Scapia",
+    "KMBANK": "Kotak", "HSBCIN": "HSBC", "HSBCBK": "HSBC", "HSBCCC": "HSBC", "SCAPIA": "Scapia", "SCPIAA": "Scapia", "FEDSCP": "Scapia",
     "IDFCFB": "IDFC FIRST", "YESBNK": "Yes Bank", "YESBKK": "Yes Bank", "INDUSB": "IndusInd", "PNBSMS": "PNB",
     "BOIIND": "Bank of India", "CANBNK": "Canara Bank", "UNIONB": "Union Bank", "BOBTXN": "Bank of Baroda",
     "BOBSMS": "Bank of Baroda", "FEDBNK": "Federal Bank", "AUBANK": "AU Bank", "ONECRD": "OneCard", "AMEXIN": "Amex",
