@@ -369,6 +369,7 @@ def _suggest(db: Session, user: User, msg: BankMessage, parsed: ParsedBank, acco
             card = match_account(accounts, None, None, card=True, name=parsed.card_name)
             msg.to_account_id = card.id if card else None
         else:  # the card says the payment arrived
+            own = own or match_account(accounts, None, None, card=True, name=parsed.card_name)
             msg.to_account_id = own.id if own else None
         msg.name = f"Card bill{' – ' + parsed.card_name if parsed.card_name else ''}"[:100]
         return
@@ -1025,13 +1026,15 @@ def review_again(db: Session, user: User, msg: BankMessage) -> None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST,
                             "This message has no payment amount the app could read: add it by hand with + instead")
     was = msg.status
-    if not msg.suggestion:
-        accounts = list(db.scalars(select(Account).where(Account.user_id == user.id)))
-        try:
-            parsed = parse_bank_message(msg.body, msg.sender, msg.received_at.date(), email=msg.source == SOURCE_EMAIL)
-            _suggest(db, user, msg, parsed, accounts)
-        except (NotATransaction, Unreadable):
-            msg.suggestion = SUG_INCOME if msg.direction == CREDIT else SUG_EXPENSE
+    # Read it again: the reader may understand it better now than when it arrived
+    accounts = list(db.scalars(select(Account).where(Account.user_id == user.id)))
+    try:
+        parsed = parse_bank_message(msg.body, msg.sender, msg.received_at.date(), email=msg.source == SOURCE_EMAIL)
+        for attr in ("direction", "channel", "bank", "last4"):
+            setattr(msg, attr, getattr(parsed, attr))
+        _suggest(db, user, msg, parsed, accounts)
+    except (NotATransaction, Unreadable):
+        msg.suggestion = msg.suggestion or (SUG_INCOME if msg.direction == CREDIT else SUG_EXPENSE)
     msg.txn_date = msg.txn_date or msg.received_at.date()
     msg.status = MSG_PENDING
     msg.reason = ("You put this back: it may be the same as something already recorded. Check your records so it "
