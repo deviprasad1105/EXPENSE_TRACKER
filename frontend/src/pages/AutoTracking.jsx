@@ -150,6 +150,7 @@ export default function AutoTracking() {
             <p className="muted">
               On an iPhone (which doesn’t let apps read SMS), use the forwarding link in <Link to="/settings#upi">Settings → UPI tracker</Link>, or paste a message below.
             </p>
+            <IphoneEmailSteps banks={settings?.email_banks || []} />
           </div>
         )}
       </div>
@@ -318,7 +319,9 @@ function PhoneCard({ phone, settings, form, run, busy, setMsg }) {
   if (!phone) return <div className="card muted">Checking this phone…</div>
   const restricted = phone.sdk >= 33
   const sources = (over) => ({ enabled: settings?.enabled ?? form?.enabled ?? true, sms: phone.smsOn, notifications: phone.notificationsOn, ...over })
-  const allGood = phone.linked && phone.sms && phone.postNotifications && (!phone.notificationsOn || phone.notificationAccess) && phone.batteryFree
+  const allGood =
+    phone.linked && phone.sms && phone.postNotifications && (!(phone.notificationsOn || phone.emailsOn) || phone.notificationAccess) && phone.batteryFree
+  const emailBanks = settings?.email_banks || []
 
   const readPast = async (since, until) => {
     setScan((s) => ({ ...s, progress: 'Reading your SMS…' }))
@@ -389,7 +392,7 @@ function PhoneCard({ phone, settings, form, run, busy, setMsg }) {
               </button>
             </Alert>
           )}
-          <Step ok={phone.notificationsOn && phone.notificationAccess} title="Bank app alerts" text="For banks and UPI apps that alert in their app. Only bank, card and payment apps are read; never chats or email. While this is on, the app keeps running in the background to catch them.">
+          <Step ok={phone.notificationsOn && phone.notificationAccess} title="Bank app alerts" text="For banks and UPI apps that alert in their app. Only bank, card and payment apps are read; never chats. While this is on, the app keeps running in the background to catch them.">
             <label className="switch">
               <input
                 type="checkbox"
@@ -403,9 +406,37 @@ function PhoneCard({ phone, settings, form, run, busy, setMsg }) {
               <span />
             </label>
           </Step>
+          <Step
+            ok={phone.emailsOn && phone.notificationAccess}
+            title="Bank emails"
+            text={
+              emailBanks.length
+                ? `For payments of ₹500 or less, which some banks only email, not SMS. Only emails from your banks (${emailBanks.join(', ')}) are read, from Gmail, Outlook or any mail app that shows new email; all other email stays on the phone. Bigger payments come from the SMS.`
+                : 'For payments of ₹500 or less, which some banks only email. Add the bank to your accounts first: only emails from the banks on your accounts are read.'
+            }
+          >
+            <label className="switch">
+              <input
+                type="checkbox"
+                checked={!!phone.emailsOn}
+                disabled={!emailBanks.length}
+                onChange={(e) => run('emails', async () => {
+                  await setPhoneSources(sources({ emails: e.target.checked, emailSenders: settings?.email_senders || [] }))
+                  if (e.target.checked && !phone.notificationAccess) await AutoTrack.openNotificationAccess()
+                })}
+                aria-label="Read bank emails"
+              />
+              <span />
+            </label>
+          </Step>
+          {!emailBanks.length && (
+            <p className="hint" style={{ margin: '0 0 8px' }}>
+              Set the bank on your accounts in <Link to="/settings#accounts">Settings → Bank accounts</Link>.
+            </p>
+          )}
           <Step ok={phone.postNotifications} title="Tell me what was recorded" text="A notification for each transaction; tap it to change it." />
           <Step ok={phone.batteryFree} title="Works in the background" text={phone.batteryFree ? 'Android lets it send straight away.' : 'Android may delay sending to save battery.'} />
-          {phone.notificationsOn && (
+          {(phone.notificationsOn || phone.emailsOn) && (
             <p className="hint" style={{ margin: '0 0 8px' }}>
               If your phone (for example Samsung) lists Expense Tracker as a <b>memory resident app</b> and offers <b>Deep sleep</b>, don't choose it: bank app
               alerts would stop being recorded. Instead add the app to <b>Never sleeping apps</b> (Settings → Battery → Background usage limits). Don't use bank app
@@ -499,6 +530,33 @@ function PastCard({ phone, settings, run, busy, setMsg }) {
         </>
       )}
     </div>
+  )
+}
+
+/** iPhone: a Shortcuts automation sends each bank email to the private link (for payments the bank only emails). */
+function IphoneEmailSteps({ banks }) {
+  return (
+    <details className="field">
+      <summary>iPhone: also read bank emails (payments of ₹500 or less)</summary>
+      <p className="hint">
+        Some banks no longer send an SMS for small payments, only an email. Only emails from the banks on your accounts
+        {banks.length ? ` (${banks.join(', ')})` : ''} are recorded, and only payments up to ₹500; anything else sent is skipped.
+      </p>
+      <ol className="upi-setup-steps">
+        <li>Add your email account (Gmail, Outlook, Yahoo…) to the iPhone’s <b>Mail</b> app, if it isn’t there yet.</li>
+        <li>
+          Open one of your bank’s alert emails and note the sender’s address (for example <i>alerts@yourbank.com</i>).
+        </li>
+        <li>
+          In <b>Shortcuts → Automation → +</b>, choose <b>Email</b>. Under <b>Sender</b>, add the bank’s address. Choose <b>Run Immediately</b>.
+        </li>
+        <li>
+          Add the action <b>Get Contents of URL</b>: your forwarding link from <Link to="/settings#upi">Settings → UPI tracker</Link>, method <b>POST</b>,
+          request body <b>JSON</b> with two fields: <b>text</b> = <i>Shortcut Input</i>, and <b>sender</b> = the bank’s address you noted.
+        </li>
+        <li>Make one automation for each bank. Needs iOS 17 or later.</li>
+      </ol>
+    </details>
   )
 }
 

@@ -138,6 +138,13 @@ The same app as the website, wrapped for iPhone with Capacitor (`npm run build:i
 iPhone, add expenses yourself, import statements, or use the UPI tracker's iPhone Shortcuts setup
 (Settings → UPI tracker).
 
+**Bank emails:** some banks stop SMS for small payments (Axis: up to ₹500, from January 2027) and only email them.
+On Android, *Auto-tracking → Bank emails* reads the notifications of email apps (Gmail, Outlook, any app that marks
+them as email), but only when the sender is one of the banks on the user's accounts; everything else stays on the
+phone. On iPhone, a Shortcuts "Email" automation sends the bank's email to the private forwarding link (steps on the
+Auto-tracking page). The server records an email only for payments up to ₹500 (bigger ones come by SMS), and a
+payment told by both SMS and email, even hours apart, is recorded once.
+
 **Build it (no Mac needed):** GitHub → **Actions → Build iPhone app → Run workflow**. About 10 minutes later the run's
 page has an **ExpenseTracker-iPhone-<version>** download under *Artifacts*: a zip with the unsigned
 `ExpenseTracker.ipa`. The workflow (`.github/workflows/build-ios.yml`) generates the iOS project on one of GitHub's

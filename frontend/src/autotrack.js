@@ -2,8 +2,9 @@ import { registerPlugin } from '@capacitor/core'
 import api, { isAndroidApp, SITE_ORIGIN } from './api'
 
 /**
- * The phone side of auto-tracking (android/app/src/main/java/com/expensetracker/app/autotrack): reading bank SMS and
- * bank-app notifications, and sending them to the server in the background. Only exists inside the Android app.
+ * The phone side of auto-tracking (android/app/src/main/java/com/expensetracker/app/autotrack): reading bank SMS,
+ * bank-app notifications and the banks' email alerts, and sending them to the server in the background. Only exists
+ * inside the Android app.
  */
 export const AutoTrack = isAndroidApp ? registerPlugin('AutoTrack') : null
 
@@ -17,8 +18,15 @@ export async function linkPhone({ sms = true, notifications = false } = {}) {
   return AutoTrack.configure({ apiBase: SITE_ORIGIN, token: data.token, enabled: true, sms, notifications })
 }
 
-export async function setPhoneSources({ enabled, sms, notifications }) {
-  return AutoTrack.configure({ apiBase: SITE_ORIGIN, enabled, sms, notifications })
+/**
+ * What this phone reads. `emails` (bank emails) is left as it was when not given; `emailSenders` are the words a bank
+ * email's sender must contain, from the banks on the user's accounts (the server's settings give them).
+ */
+export async function setPhoneSources({ enabled, sms, notifications, emails, emailSenders }) {
+  const opts = { apiBase: SITE_ORIGIN, enabled, sms, notifications }
+  if (emails !== undefined) opts.emails = emails
+  if (emailSenders) opts.emailSenders = emailSenders
+  return AutoTrack.configure(opts)
 }
 
 /** Stop reading on this phone and forget its token (the server's copy is removed too when `everywhere`). */
@@ -80,6 +88,14 @@ export async function resumeOnOpen() {
   if (!status.linked && wanted() && status.sms) {
     const { data } = await api.get('/autotrack/settings')
     if (data.enabled) await linkPhone({ sms: true, notifications: true })
+  } else if (status.linked && status.enabled) {
+    // Banks added to or removed from accounts since: bank emails follow them
+    try {
+      const { data } = await api.get('/autotrack/settings')
+      await setPhoneSources({ enabled: status.enabled, sms: status.smsOn, notifications: status.notificationsOn, emailSenders: data.email_senders || [] })
+    } catch {
+      /* offline: the list is refreshed next time */
+    }
   }
   await AutoTrack.flush()
 }

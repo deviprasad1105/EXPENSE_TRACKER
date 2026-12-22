@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..database import get_db
 from ..deps import FEATURE_UPI, get_current_user, has_feature
-from ..models import MSG_BILL, MSG_FAILED, MSG_PENDING, STATUS_APPROVED, AutoTrackIgnore, BankMessage, User
+from ..models import MSG_BILL, MSG_FAILED, MSG_PENDING, STATUS_APPROVED, Account, AutoTrackIgnore, BankMessage, User
 from ..ratelimit import RateLimiter
 from ..schemas import (
     AutoTrackSettingsIn, AutoTrackSettingsOut, BankAcceptIn, BankBulkIn, BankBatchOut, BankMessageIn, BankMessageOut, BankMessagesIn,
@@ -39,11 +39,13 @@ def _settings(db: Session, user: User) -> AutoTrackSettingsOut:
     counts = dict(db.execute(
         select(BankMessage.status, func.count()).where(BankMessage.user_id == user.id, BankMessage.status.in_((MSG_PENDING, MSG_FAILED)))
         .group_by(BankMessage.status)).all())
+    accounts = list(db.scalars(select(Account).where(Account.user_id == user.id)))
     return AutoTrackSettingsOut(
         enabled=user.autotrack_enabled, mode=user.autotrack_mode, since=user.autotrack_since,
         device_linked=bool(user.autotrack_token_hash), device_hint=user.autotrack_token_hint,
         pending=counts.get(MSG_PENDING, 0), failed=counts.get(MSG_FAILED, 0),
         last_received_at=db.scalar(select(func.max(BankMessage.received_at)).where(BankMessage.user_id == user.id)),
+        email_banks=svc.account_banks(accounts), email_senders=svc.email_sender_words(accounts),
     )
 
 

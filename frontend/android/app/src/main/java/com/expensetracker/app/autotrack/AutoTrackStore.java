@@ -22,10 +22,16 @@ public final class AutoTrackStore {
         return c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    /**
+     * emails: read bank emails' notifications; senders: the words (bank names, lower case, one per line) an email's
+     * sender must contain to be read, from the banks on the user's accounts. Null leaves either as it was.
+     */
     public static void configure(Context c, String apiBase, String token, boolean enabled, boolean sms, boolean notifications,
-                                 boolean setToken) {
+                                 Boolean emails, String senders, boolean setToken) {
         SharedPreferences.Editor e = prefs(c).edit()
             .putBoolean("enabled", enabled).putBoolean("sms", sms).putBoolean("notifications", notifications);
+        if (emails != null) e.putBoolean("emails", emails);
+        if (senders != null) e.putString("email_senders", senders);
         if (apiBase != null) e.putString("api_base", apiBase);
         if (setToken) {
             if (token == null) e.remove("token"); else e.putString("token", token);
@@ -37,6 +43,19 @@ public final class AutoTrackStore {
     public static boolean enabled(Context c) { return prefs(c).getBoolean("enabled", false) && linked(c); }
     public static boolean smsOn(Context c) { return enabled(c) && prefs(c).getBoolean("sms", true); }
     public static boolean notificationsOn(Context c) { return enabled(c) && prefs(c).getBoolean("notifications", false); }
+    /** Bank emails are read only when some bank is on the user's accounts. */
+    public static boolean emailsOn(Context c) { return enabled(c) && prefs(c).getBoolean("emails", false) && !emailSenders(c).isEmpty(); }
+    /** The notification listener is needed: for bank-app alerts or for bank emails. */
+    public static boolean listenerOn(Context c) { return notificationsOn(c) || emailsOn(c); }
+
+    public static java.util.List<String> emailSenders(Context c) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String w : prefs(c).getString("email_senders", "").split("\n")) {
+            String t = w.trim().toLowerCase(java.util.Locale.ROOT);
+            if (!t.isEmpty()) out.add(t);
+        }
+        return out;
+    }
     public static String apiBase(Context c) { return prefs(c).getString("api_base", null); }
     public static String token(Context c) { return prefs(c).getString("token", null); }
 

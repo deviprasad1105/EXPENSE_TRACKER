@@ -514,7 +514,7 @@ class BankMessage(Base):
     # When the phone received it, and when it reached us
     received_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=now_local)
-    # SMS, NOTIFICATION (a bank app's notification) or PASTE (typed on the page)
+    # SMS, NOTIFICATION (a bank app's notification), EMAIL (a bank's email alert) or PASTE (typed on the page)
     source: Mapped[str] = mapped_column(String(12), nullable=False)
     sender: Mapped[str | None] = mapped_column(String(80))
     body: Mapped[str] = mapped_column(String(1000), nullable=False)

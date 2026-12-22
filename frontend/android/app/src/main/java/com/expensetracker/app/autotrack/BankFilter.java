@@ -32,7 +32,40 @@ public final class BankFilter {
         "com.miui.mms", "com.sonyericsson.conversations", "com.motorola.messaging",
     };
 
+    // Email apps (as well as any app that marks its notifications as email). Their notifications are read only for
+    // bank emails, see isBankEmailSender
+    private static final String[] EMAIL_APPS = {
+        "com.google.android.gm", "com.microsoft.office.outlook", "com.yahoo.mobile.client.android.mail",
+        "com.samsung.android.email", "ch.protonmail.android", "me.proton.android.mail", "com.zoho.mail",
+        "com.readdle.spark", "me.bluemail.mail", "com.fsck.k9", "eu.faircode.email", "com.android.email",
+    };
+    private static final Pattern NOT_WORD = Pattern.compile("[^a-z0-9]+");
+
     private BankFilter() {}
+
+    public static boolean isEmailApp(String pkg, String category) {
+        if ("email".equals(category)) return true;
+        String p = pkg.toLowerCase(Locale.ROOT);
+        for (String e : EMAIL_APPS) if (p.startsWith(e)) return true;
+        return false;
+    }
+
+    /**
+     * The email's sender (the notification's title, or an address) is one of the user's banks: a word from the
+     * server's list ("axis", "hdfcbank", "state bank of india") appears in it as a whole word, or in the address.
+     * Everything else (personal and work email, shops, newsletters) is never read.
+     */
+    public static boolean isBankEmailSender(String sender, java.util.List<String> words) {
+        if (sender == null || words == null || words.isEmpty()) return false;
+        String s = sender.toLowerCase(Locale.ROOT);
+        String spaced = " " + NOT_WORD.matcher(s).replaceAll(" ").trim() + " ";
+        for (String w : words) {
+            String key = NOT_WORD.matcher(w).replaceAll(" ").trim();
+            if (key.isEmpty()) continue;
+            if (spaced.contains(" " + key + " ")) return true;
+        }
+        return false;
+    }
 
     /** A business sender (AD-HDFCBK), not a person's phone number. */
     public static boolean isBusinessSender(String sender) {

@@ -68,10 +68,25 @@ def test_reads_a_card_bill():
     ("Balance in your A/c XX1234 is INR 4,726.91 as on 18-11-26.", NotATransaction),
     ("RAMESH has requested Rs 500 from you on UPI", NotATransaction),
     ("Rs 500 on your account XX1234. Contact branch.", Unreadable),
+    # Cashback earned, paid later: "statement" isn't a bill here
+    ("Congrats! You've earned INR 1385.00 cashback on your Live+ Credit Card for Nov26 statement spends, which will "
+     "reflect in Dec26 statement. Spend smart, earn big! T&C apply.", NotATransaction),
+    ("Cashback of Rs 50 will be credited to your account within 3 days", NotATransaction),
+    ("Effective 15-01-27, SMS alerts for electronic banking transactions upto INR 500 will be discontinued. Email "
+     "alerts will continue for all txns - Axis Bank", NotATransaction),
 ])
 def test_skips_what_isnt_a_transaction(text, error):
     with pytest.raises(error):
         parse_bank_message(text, "AX-AXISBK", R)
+
+
+def test_cashback_paid_is_money_received():
+    got = parse_bank_message("Cashback of Rs 50.00 has been credited to your A/c XX1234 on 18-12-26", "AX-AXISBK", R)
+    assert got.direction == CREDIT and got.amount == Decimal("50.00")
+    # A purchase that also earns cashback is still the purchase
+    spent = parse_bank_message("Rs 500.00 spent on your credit card XX4321 at AMAZON on 18-12-26. You earned "
+                               "cashback of Rs 25", "AX-HDFCBK", R)
+    assert spent.direction == DEBIT and spent.amount == Decimal("500.00")
 
 
 # ---------- recording ----------
@@ -315,10 +330,10 @@ def test_one_bad_message_doesnt_fail_the_batch(client, db, asha, monkeypatch):
     from app.services import autotrack as svc
     real = svc.parse_bank_message
 
-    def flaky(body, sender, day):
+    def flaky(body, sender, day, **kw):
         if "BOOM" in body:
             raise ValueError("unexpected layout")
-        return real(body, sender, day)
+        return real(body, sender, day, **kw)
 
     monkeypatch.setattr(svc, "parse_bank_message", flaky)
     token = client.post("/api/autotrack/device-token", headers=headers(asha)).json()["token"]
@@ -931,3 +946,77 @@ def test_a_transfer_typed_in_by_hand_is_not_counted_again(client, db, ravi):
     msg = _send(client, ravi, _sbi_in())["results"][0]
     assert msg["status"] == "PENDING" and "Axis Bank → SBI Bank" in msg["reason"] and "may be the same" in msg["reason"]
     assert not db.scalars(select(Fund)).all()
+
+
+# ---------- bank emails (banks stop SMS for small payments) ----------
+# Made-up alerts in the way banks word their emails
+AXIS_EMAIL = (f"<html><body><p>Dear Customer,</p><p>Thank you for banking with us. We wish to inform you that INR 80.00 has "
+              f"been debited from your A/c no. XX1234 on {DAY:%d-%m-%Y} 12:00:45 IST by UPI/P2M/631234567891/CHAI POINT.</p>"
+              "<p>Available balance: INR 9,920.00</p><p>Regards,<br>Axis Bank Ltd.</p><p>This is a system-generated "
+              "e-mail. Please do not reply.</p></body></html>")
+
+
+def _email(**over):
+    return {"sender": "Axis Bank Alerts <alerts@axisbank.example>", "body": AXIS_EMAIL, "source": "EMAIL", **over}
+
+
+def test_bank_for_email_by_name_or_address():
+    from app.services.bank_sms import bank_for_email
+    assert bank_for_email("Axis Bank Alerts") == "Axis Bank"
+    assert bank_for_email("alerts@axisbank.com") == "Axis Bank"
+    assert bank_for_email("InstaAlerts <alerts@hdfcbank.net>") == "HDFC Bank"
+    assert bank_for_email("State Bank of India <donotreply@sbi.co.in>") == "SBI"
+    assert bank_for_email("Citizen News <news@citizen.example>") is None
+    assert bank_for_email("Ravi <ravi@gmail.com>") is None
+
+
+def test_a_small_payment_by_email_is_recorded(client, db, asha):
+    _settings(client, asha, mode="AUTO")
+    msg = _send(client, asha, _email())["results"][0]
+    assert msg["status"] == "CREATED", msg
+    assert (msg["source"], msg["account_id"], msg["name"]) == ("EMAIL", asha.ids["Axis Bank"], "CHAI POINT")
+    e = db.get(Expense, msg["expense_id"])
+    assert (e.amount, e.expense_date) == (Decimal("80.00"), DAY)
+    assert "<p>" not in msg["body"]
+
+
+def test_email_only_from_banks_on_your_accounts(client, db, asha):
+    _settings(client, asha, mode="AUTO")
+    out = _send(client, asha, _email(sender="Kotak Alerts <alerts@kotak.example>"),
+                _email(sender="Ravi <ravi@mail.example>", body=AXIS_EMAIL.replace("80.00", "81.00")))
+    assert [m["status"] for m in out["results"]] == ["IGNORED", "IGNORED"]
+    assert "only emails from the banks on your accounts" in out["results"][0]["reason"]
+    assert not db.scalars(select(Expense)).all()
+
+
+def test_email_over_500_is_left_to_the_sms(client, db, asha):
+    _settings(client, asha, mode="AUTO")
+    out = _send(client, asha, _email(body=AXIS_EMAIL.replace("INR 80.00", "INR 1,500.00")),
+                _email(body=AXIS_EMAIL.replace("INR 80.00", "INR 500.00").replace("CHAI POINT", "BOOK SHOP")))
+    big, five_hundred = out["results"]
+    assert big["status"] == "IGNORED" and "Over ₹500" in big["reason"]
+    assert five_hundred["status"] == "CREATED"
+
+
+def test_email_and_sms_of_one_payment_count_once_even_hours_apart(client, asha):
+    _settings(client, asha, mode="AUTO")
+    sms = {"sender": "AX-AXISBK", "source": "SMS", "received_at": f"{DAY.isoformat()}T12:01:00",
+           "body": f"INR 80.00 debited from A/c no. XX1234 on {DMY} UPI/P2M/631234567891/CHAI POINT - Axis Bank"}
+    out = _send(client, asha, sms, _email(received_at=f"{DAY.isoformat()}T14:30:00"))
+    assert [m["status"] for m in out["results"]] == ["CREATED", "DUPLICATE"]
+
+
+def test_the_forwarding_link_reads_a_bank_email(client, db, asha):
+    _settings(client, asha, mode="AUTO")
+    hook = client.post("/api/upi/token", headers=headers(asha)).json()["hook_path"]
+    r = client.post(hook, json={"text": AXIS_EMAIL, "sender": "alerts@axisbank.example"}).json()
+    assert (r["via"], r["status"], r["amount"]) == ("auto-tracking", "CREATED", 80.0)
+    assert db.scalar(select(BankMessage).where(BankMessage.user_id == asha.id)).source == "EMAIL"
+    other = client.post(hook, json={"text": AXIS_EMAIL.replace("80.00", "79.00"), "sender": "deals@shop.example"}).json()
+    assert other["status"] == "IGNORED"
+
+
+def test_settings_list_the_banks_email_is_read_from(client, asha):
+    out = _settings(client, asha)
+    assert out["email_banks"] == ["Axis Bank", "HSBC"]
+    assert {"axis", "axisbank", "hsbc"} <= set(out["email_senders"]) and "hdfc" not in out["email_senders"]

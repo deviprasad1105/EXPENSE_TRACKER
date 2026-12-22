@@ -19,8 +19,8 @@ The README has the full feature list, setup and project layout.
 
 - **Backend:** FastAPI and SQLAlchemy in `backend/app`. Postgres in production, SQLite locally and in tests.
 - **Frontend:** React with Vite and recharts in `frontend/src`.
-- **Android app:** Capacitor in `frontend/android`. Native auto-tracking code (bank SMS and bank-app notifications)
-  is in `frontend/android/app/src/main/java/com/expensetracker/app/autotrack`.
+- **Android app:** Capacitor in `frontend/android`. Native auto-tracking code (bank SMS, bank-app notifications and
+  bank emails seen in mail-app notifications) is in `frontend/android/app/src/main/java/com/expensetracker/app/autotrack`.
 - **Hosting:** Vercel serves the frontend and the API (under `/api`) from `main`.
 - **End-to-end tests:** Playwright in `e2e/` (page objects in `e2e/pages`, locators listed in `e2e/pages/registry.js`).
 
@@ -30,7 +30,10 @@ The Android app bundles the frontend. **Every frontend change needs a new APK** 
 
 - Frontend: `cd frontend && npm run build`. There is no ESLint config; a clean build is the check.
 - Backend: `cd backend && .venv/Scripts/python -m pytest` (Windows) or `.venv/bin/python -m pytest`.
-  Tests use in-memory SQLite.
+  Tests use in-memory SQLite. On Windows, 5 tests in `test_import_password.py` and `test_import_purge.py` error with
+  "the environment variable is longer than 32767 characters". They fail on `main` too and are not caused by a change.
+- The repo uses LF line endings. Python scripts that rewrite files on Windows can turn them into CRLF; convert back
+  (`sed -i 's/\r$//' <file>`) before committing.
 - Android Java: compiled by the APK workflow. Building locally needs the Android SDK (see README).
 - When a UI change touches buttons, labels or form fields, update the matching locators in `e2e/pages`.
 
@@ -75,4 +78,12 @@ To make phones update before they can be used, run the workflow from the GitHub 
   to `/daily?manage=1`). Daily items use the same category tiles as Quick add (`CategoryTiles` in
   `components/QuickAdd.jsx`).
 - Auto-tracking from bank-app notifications keeps the app running in the background. That is why some phones, such as
-  Samsung, list it as a "memory resident app". The listener disconnects itself when the feature is off.
+  Samsung, list it as a "memory resident app". The listener disconnects itself when both bank-app alerts and bank emails are off.
+- Bank emails are read for small payments that some banks no longer send SMS for (Axis stops SMS for amounts up to
+  ₹500). Rules, enforced on the server in `services/autotrack.py`: an email is read only if its sender is a bank on
+  the user's accounts (`EMAIL_BANKS` in `services/bank_sms.py`), and only for amounts of ₹500 or less
+  (`EMAIL_MAX_AMOUNT`). An SMS and an email for the same payment count once, even up to 3 hours apart. Android reads
+  them from mail-app notifications (the "Bank emails" switch); iPhone users set up a Shortcuts Email automation
+  that posts to their private forwarding link.
+- The bank-message reader skips cashback that is earned but not paid yet, and banks' notices about their alerts.
+  Paid cashback is money received.

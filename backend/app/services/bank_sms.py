@@ -52,6 +52,15 @@ _IPO = re.compile(r"\b(ipo|asba|public\s+issue)\b|\bmandate\b.{0,80}\b(?:un)?blo
 _IPO_TAKEN = re.compile(r"\b(debited|deducted|executed|recovered)\b", re.I)
 _IPO_AMOUNT = re.compile(r"\b(?:debited|deducted|recovered)\b\s*(?:by|for|with|of)?\s*" + _AMT + "|" + _AMT
                          + r"(?:(?!rs\b|inr\b|₹|\bblock|\bunblock|\breleas)[^;])*?\b(?:debited|deducted|executed|recovered)\b", re.I)
+# Cashback earned but not paid yet: "You've earned INR 1385.00 cashback on your Credit Card for Nov26 statement
+# spends, which will reflect in Dec26 statement". The word "statement" made it look like a card bill. When it is
+# paid, the bank's "cashback of Rs … credited" message records it
+_CASHBACK = re.compile(r"\bcash\s*back\b", re.I)
+_CASHBACK_PAID = re.compile(r"\b(credited|reversed|refunded|added\s+to\s+your|deposited)\b", re.I)
+# A bank's notice about its own service: "Effective 15-01-27, SMS alerts for … transactions upto INR 500 will be
+# discontinued"
+_SERVICE_NOTICE = re.compile(r"\b(?:sms|email|e-?mail)\s+alerts?\b.{0,120}\b(?:discontinu\w*|stop(?:ped)?|chang\w*|revis\w*)\b"
+                             r"|\b(?:discontinu\w*|stop(?:ped)?)\b.{0,120}\b(?:sms|email|e-?mail)\s+alerts?\b", re.I)
 # Cash on delivery: nothing is paid until the parcel comes (then in cash)
 _COD = re.compile(r"\b(cod|cash\s+on\s+delivery|pay\s+on\s+delivery)\b", re.I)
 # Pay Later (buy now, pay later): a purchase on credit, paid off later like a card bill
@@ -235,9 +244,55 @@ def _digits(m: re.Match | None) -> str | None:
     return found[-4:] if found else None
 
 
+# Banks as they name themselves in email: the sender's name ("Axis Bank Alerts") or address (alerts@axisbank.com).
+# Matched on whole words of the name and on the address's domain, so "Citizen News" isn't Citi
+EMAIL_BANKS = (
+    ("axis", "Axis Bank"), ("axisbank", "Axis Bank"), ("hdfc", "HDFC Bank"), ("hdfcbank", "HDFC Bank"),
+    ("icici", "ICICI Bank"), ("icicibank", "ICICI Bank"), ("sbicard", "SBI Card"), ("sbi card", "SBI Card"), ("sbi", "SBI"), ("onlinesbi", "SBI"),
+    ("state bank of india", "SBI"), ("kotak mahindra", "Kotak"),
+    ("kotak", "Kotak"), ("kotakbank", "Kotak"), ("hsbc", "HSBC"), ("scapia", "Scapia"), ("idfc", "IDFC FIRST"),
+    ("idfcfirstbank", "IDFC FIRST"), ("yesbank", "Yes Bank"), ("yes bank", "Yes Bank"), ("indusind", "IndusInd"),
+    ("indusind bank", "IndusInd"), ("pnb", "PNB"), ("pnbindia", "PNB"), ("bank of india", "Bank of India"),
+    ("bankofindia", "Bank of India"), ("canara", "Canara Bank"), ("canarabank", "Canara Bank"),
+    ("union bank", "Union Bank"), ("unionbankofindia", "Union Bank"), ("bank of baroda", "Bank of Baroda"),
+    ("bankofbaroda", "Bank of Baroda"), ("federal bank", "Federal Bank"), ("federalbank", "Federal Bank"),
+    ("au bank", "AU Bank"), ("aubank", "AU Bank"), ("onecard", "OneCard"), ("getonecard", "OneCard"),
+    ("amex", "Amex"), ("americanexpress", "Amex"), ("american express", "Amex"), ("citi", "Citi"), ("citibank", "Citi"),
+    ("standard chartered", "Standard Chartered"), ("sc", "Standard Chartered"), ("rbl", "RBL Bank"),
+    ("rblbank", "RBL Bank"), ("idbi", "IDBI"), ("idbibank", "IDBI"), ("bandhan", "Bandhan Bank"),
+    ("bandhanbank", "Bandhan Bank"), ("dbs", "DBS"), ("jupiter", "Jupiter"), ("slice", "slice"), ("sliceit", "slice"),
+    ("airtel payments bank", "Airtel Payments Bank"), ("paytm payments bank", "Paytm"), ("paytmbank", "Paytm"),
+    ("bank of maharashtra", "Bank of Maharashtra"), ("indian bank", "Indian Bank"), ("indianbank", "Indian Bank"),
+    ("central bank", "Central Bank"), ("centralbankofindia", "Central Bank"), ("uco bank", "UCO Bank"), ("ucobank", "UCO Bank"),
+    ("equitas", "Equitas"), ("ujjivan", "Ujjivan"), ("south indian bank", "South Indian Bank"), ("sib", "South Indian Bank"),
+)
+_EMAIL_ADDRESS = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
+
+
+def bank_for_email(sender: str | None) -> str | None:
+    """The bank an email came from, by its sender name or address ("Axis Bank <alerts@axisbank.com>")."""
+    s = " ".join((sender or "").lower().split())
+    if not s:
+        return None
+    m = _EMAIL_ADDRESS.search(s)
+    # "alerts@cc.axisbank.com": every part of the domain but the ending (.com, .co.in, .net)
+    labels = set(re.split(r"[.-]", m.group(1))) - {"com", "co", "in", "net", "org", "bank", "mail", "alerts", "email"} if m else set()
+    name = " " + re.sub(r"[^a-z0-9]+", " ", _EMAIL_ADDRESS.sub(" ", s)) + " "
+    for key, bank in EMAIL_BANKS:
+        if (" " not in key and key in labels) or f" {key} " in name:
+            return bank
+    return None
+
+
+def is_email_sender(sender: str | None) -> bool:
+    return bool(sender and _EMAIL_ADDRESS.search(sender))
+
+
 def bank_for_sender(sender: str | None) -> str | None:
     if not sender:
         return None
+    if is_email_sender(sender):
+        return bank_for_email(sender)
     m = _SENDER.match(sender.strip().upper())
     if not m:
         return None
@@ -372,8 +427,9 @@ def _date_near(d: date | None, received: date) -> date:
     return d
 
 
-def parse_bank_message(text: str, sender: str | None = None, received: date | None = None) -> ParsedBank:
-    """Read one bank message. Raises ValueError with a reason the user can act on when it isn't a transaction."""
+def parse_bank_message(text: str, sender: str | None = None, received: date | None = None, *, email: bool = False) -> ParsedBank:
+    """Read one bank message (an email's text when `email`). Raises ValueError with a reason the user can act on when
+    it isn't a transaction."""
     received = received or date.today()
     flat = " ".join(_APP_HINT.sub(" ", text or "").split())
     if not flat:
@@ -381,6 +437,15 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
     if _OTP.search(flat):
         raise NotATransaction("A one-time password or security message, not a transaction")
     future = _FUTURE.search(flat)
+    if _SERVICE_NOTICE.search(flat):
+        raise NotATransaction("A notice from the bank about its alerts, not a transaction")
+    # Only when cashback is all it is about: a purchase alert ("spent … you earned cashback of Rs 25") or a statement
+    # naming the cashback ("Total due Rs 5,000 … cashback Rs 50") is read as usual
+    if (_CASHBACK.search(flat) and (future or not _CASHBACK_PAID.search(flat))
+            and not re.search(r"\b(debited|spent|withdrawn|paid|purchase|used\s+(?:for|at))\b", flat, re.I)
+            and not _TOTAL_DUE.search(flat) and not _MIN_DUE.search(flat)):
+        raise NotATransaction("Cashback earned but not paid yet: it is recorded when the bank's message says it "
+                              "was credited")
     if _REQUEST.search(flat) and (future or not re.search(r"\b(debited|credited)\b", flat, re.I)):
         raise NotATransaction("A payment request, not a payment")
     if _FAILED.search(flat) and (future or not _REFUND.search(flat)):
@@ -396,7 +461,7 @@ def parse_bank_message(text: str, sender: str | None = None, received: date | No
                             _txn_amount(flat), _digits(last4), ref.group(1) if ref else None)
     if _COD.search(flat) and not re.search(r"\b(debited|credited|spent|withdrawn)\b", flat, re.I):
         raise NotATransaction("Cash on delivery: nothing was paid from an account")
-    bank = bank_for_sender(sender)
+    bank = bank_for_email(sender) if email else bank_for_sender(sender)
     if _REDEMPTION_NOTE.search(flat) and sender and looks_like_bank_sender(sender) and not bank:
         raise NotATransaction("The fund's note that a redemption was paid: your bank's credit message records the money")
     pay_later_spend = bool(_PAY_LATER.search(flat) and _PAY_LATER_SPEND.search(flat))
