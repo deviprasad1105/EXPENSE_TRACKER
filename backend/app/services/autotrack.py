@@ -120,6 +120,14 @@ def match_account(accounts: list[Account], last4: str | None, bank: str | None, 
         hit = narrow(found)
         if hit:
             return hit
+        if found:
+            continue  # more than one account fits: not clear which
+        # The message names it more fully than the account does ("Scapia Federal Credit Card" for an account called
+        # "Scapia credit card"): every word of the account's name is in the message's
+        found = [a for a in named if (own := _words(f"{a.name} {a.bank or ''}")) and own <= words]
+        hit = narrow(found)
+        if hit:
+            return hit
     return None
 
 

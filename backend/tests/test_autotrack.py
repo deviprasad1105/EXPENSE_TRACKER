@@ -176,6 +176,36 @@ def test_card_bill_paid_from_bank_is_one_transfer(client, db, asha):
     assert not db.scalars(select(Expense)).all()
 
 
+SCAPIA_PAID = {"sender": "JD-SCAPIA-S", "source": "SMS",
+               "body": "Yay! We've received your payment of ₹2,408.60 towards your Scapia Federal credit card. -Federal Bank"}
+UPI_TO_CARD = f"Debit INR 2408.60 Axis Bank A/c XX1234 {DMY} 09:59:32 UPI/P2M/635512345678/Scapia Federal Credit Card"
+
+
+def _scapia(client, user):
+    r = client.post("/api/accounts", json={"name": "Scapia Credit card and UPI payment", "kind": "CREDIT_CARD"}, headers=headers(user))
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def test_a_card_payment_worded_received_your_payment_is_a_bill_payment(client, db, asha):
+    scapia = _scapia(client, asha)
+    _settings(client, asha, mode="AUTO")
+    msg = _send(client, asha, SCAPIA_PAID)["results"][0]
+    # Not money received on the card: a bill payment, waiting only for the bank it was paid from
+    assert (msg["status"], msg["suggestion"], msg["to_account_id"]) == ("PENDING", "TRANSFER", scapia)
+    assert not db.scalars(select(Fund)).all()
+
+
+def test_a_upi_payment_to_a_credit_card_pays_its_bill(client, db, asha):
+    scapia = _scapia(client, asha)
+    _settings(client, asha, mode="AUTO")
+    out = _send(client, asha, UPI_TO_CARD, SCAPIA_PAID)
+    assert out["counts"] == {"CREATED": 1, "DUPLICATE": 1}, out
+    t = db.scalars(select(AccountTransfer)).one()
+    assert (t.from_account_id, t.to_account_id, t.amount) == (asha.ids["Axis Bank"], scapia, Decimal("2408.60"))
+    assert not db.scalars(select(Expense)).all() and not db.scalars(select(Fund)).all()
+
+
 def test_atm_withdrawal_moves_money_to_cash(client, db, asha):
     _settings(client, asha, mode="AUTO")
     _send(client, asha, f"Rs.2,000.00 withdrawn at ATM S1AN0001 from A/c XX1234 on {DMY}. Avl Bal Rs.5,000")
