@@ -25,6 +25,8 @@ export class AutoTrackingPage extends BasePage {
     this.allButton = this.page.getByRole('button', { name: 'All', exact: true })
     this.recordedButton = this.page.getByRole('button', { name: 'Recorded', exact: true })
     this.skippedButton = this.page.getByRole('button', { name: 'Skipped', exact: true })
+    // One per skipped message the app could read an amount from: puts it back in To review
+    this.reviewAgainButtons = this.page.getByRole('button', { name: 'Review again', exact: true })
     // </locators>
   }
 }

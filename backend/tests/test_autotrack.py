@@ -278,6 +278,41 @@ def test_dismiss_and_income(client, db, asha):
     assert db.scalars(select(BankMessage).where(BankMessage.status == "PENDING")).all() == []
 
 
+def test_a_skipped_card_payment_can_be_reviewed_again_and_recorded(client, db, asha):
+    _settings(client, asha)
+    card = {"sender": "AD-ONECRD", "source": "SMS", "body": "Payment of Rs 3324.51 received towards your credit card XX5555. Thanks"}
+    msg = _send(client, asha, card)["results"][0]
+    assert client.post(f"/api/autotrack/messages/{msg['id']}/dismiss", headers=headers(asha)).json()["status"] == "DISMISSED"
+
+    r = client.post(f"/api/autotrack/messages/{msg['id']}/review", headers=headers(asha))
+    assert r.status_code == 200, r.text
+    back = r.json()
+    assert (back["status"], back["suggestion"], back["to_account_id"]) == ("PENDING", "TRANSFER", asha.ids["Metal one Credit card"])
+    assert back["reason"] == "Choose both accounts for this transfer"
+    r = client.post(f"/api/autotrack/messages/{msg['id']}/accept", json={"account_id": asha.ids["Axis Bank"]}, headers=headers(asha))
+    assert r.json()["status"] == "CREATED", r.text
+    t = db.scalars(select(AccountTransfer)).one()
+    assert (t.from_account_id, t.to_account_id, t.amount) == (asha.ids["Axis Bank"], asha.ids["Metal one Credit card"], Decimal("3324.51"))
+    # Recorded now: it can't be put back again
+    assert client.post(f"/api/autotrack/messages/{msg['id']}/review", headers=headers(asha)).status_code == 400
+
+
+def test_review_again_warns_about_one_already_recorded_and_needs_an_amount(client, db, asha, make_user):
+    _settings(client, asha, mode="AUTO")
+    out = _send(client, asha, UPI, UPI.replace("SMS BLOCKUPI", "Call 1800"))
+    dup = next(m for m in out["results"] if m["status"] == "DUPLICATE")
+    back = client.post(f"/api/autotrack/messages/{dup['id']}/review", headers=headers(asha)).json()
+    assert back["status"] == "PENDING" and "may be the same" in back["reason"]
+
+    ad = _send(client, asha, {"sender": "TAGINS-S", "source": "SMS",
+                              "body": "Hi, please pay INR 14836 for your Private Car proposal. Click here to pay now"})["results"][0]
+    assert ad["status"] == "IGNORED"
+    r = client.post(f"/api/autotrack/messages/{ad['id']}/review", headers=headers(asha))
+    assert r.status_code == 400 and "add it by hand" in r.json()["detail"]
+    # Someone else's message can't be touched
+    assert client.post(f"/api/autotrack/messages/{dup['id']}/review", headers=headers(make_user("ravi", expense=True, upi=True))).status_code == 404
+
+
 # ---------- UPI app notifications (PhonePe, Google Pay, Paytm) ----------
 @pytest.mark.parametrize("text, direction, amount, party, last4", [
     ("Payment Successful: Payment of ₹10 to Ravi Kumar was successful", DEBIT, "10", "Ravi Kumar", None),

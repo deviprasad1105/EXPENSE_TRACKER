@@ -1008,6 +1008,28 @@ def dismiss(msg: BankMessage) -> None:
     msg.status, msg.reason = MSG_DISMISSED, "You chose not to record it"
 
 
+def review_again(db: Session, user: User, msg: BankMessage) -> None:
+    """Put a message that was skipped, not recorded or judged already recorded back in "To review", so the user can
+    fill in what it was and record it after all."""
+    if msg.status not in (MSG_DISMISSED, MSG_IGNORED, MSG_DUPLICATE):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Only skipped or not-recorded messages can be reviewed again")
+    if msg.kind == KIND_BILL or not msg.amount or msg.direction not in (DEBIT, CREDIT):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "This message has no payment amount the app could read: add it by hand with + instead")
+    was = msg.status
+    if not msg.suggestion:
+        accounts = list(db.scalars(select(Account).where(Account.user_id == user.id)))
+        try:
+            parsed = parse_bank_message(msg.body, msg.sender, msg.received_at.date(), email=msg.source == SOURCE_EMAIL)
+            _suggest(db, user, msg, parsed, accounts)
+        except (NotATransaction, Unreadable):
+            msg.suggestion = SUG_INCOME if msg.direction == CREDIT else SUG_EXPENSE
+    msg.txn_date = msg.txn_date or msg.received_at.date()
+    msg.status = MSG_PENDING
+    msg.reason = ("You put this back: it may be the same as something already recorded. Check your records so it "
+                  "isn't added twice." if was == MSG_DUPLICATE else _missing(msg))
+
+
 def ready_to_accept(msg: BankMessage) -> bool:
     """Accept-all takes only complete suggestions that don't look like something already recorded."""
     return msg.status == MSG_PENDING and _missing(msg) is None and not _maybe_same(msg)
